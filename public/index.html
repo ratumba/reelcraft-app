@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ReelCraft Cloud Studio — Short-Form Cinema &amp; Reel Editor</title>
+    <meta
+      name="description"
+      content="ReelCraft Cloud Studio is a browser-based short-form video and reel production studio with real-time 60fps canvas compositing, cinema color grading, kinetic captions, Web Audio scoring, and direct export."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/css/studio.css" />
+  </head>
+  <body>
+    <div id="app" class="studio-shell">
+      <!-- Top Studio Toolbar -->
+      <header class="topbar" role="banner">
+        <div class="topbar-left">
+          <div class="brand-mark" aria-label="ReelCraft Cloud Studio">
+            <svg viewBox="0 0 28 28" width="22" height="22" aria-hidden="true">
+              <rect x="2" y="2" width="24" height="24" rx="6" fill="none" stroke="currentColor" stroke-width="1.8" />
+              <circle cx="14" cy="14" r="5.5" fill="none" stroke="#e85d3f" stroke-width="2" />
+              <circle cx="14" cy="14" r="2" fill="#e85d3f" />
+              <line x1="2" y1="8.5" x2="6" y2="8.5" stroke="currentColor" stroke-width="1.5" />
+              <line x1="22" y1="19.5" x2="26" y2="19.5" stroke="currentColor" stroke-width="1.5" />
+            </svg>
+            <h1 class="brand-title">ReelCraft</h1>
+          </div>
+
+          <span class="divider-v" aria-hidden="true"></span>
+
+          <label class="sr-only" for="projectNameInput">Project Name</label>
+          <input
+            id="projectNameInput"
+            class="project-name-input"
+            type="text"
+            value="Loading studio..."
+            spellcheck="false"
+            aria-label="Project Name"
+          />
+
+          <span id="saveStatus" class="status-chip" aria-live="polite">Synced</span>
+          <span id="regionChip" class="region-chip" title="Fly.io Runtime Region">fly · local</span>
+        </div>
+
+        <div class="topbar-center">
+          <div class="segmented" role="group" aria-label="Aspect Ratio">
+            <button id="ratio-9-16" class="seg-btn active" data-ratio="9:16" type="button">9:16</button>
+            <button id="ratio-1-1" class="seg-btn" data-ratio="1:1" type="button">1:1</button>
+            <button id="ratio-16-9" class="seg-btn" data-ratio="16:9" type="button">16:9</button>
+          </div>
+
+          <div class="segmented" role="group" aria-label="Frame Rate">
+            <button id="fps-24" class="seg-btn" data-fps="24" type="button">24p</button>
+            <button id="fps-30" class="seg-btn active" data-fps="30" type="button">30p</button>
+            <button id="fps-60" class="seg-btn" data-fps="60" type="button">60p</button>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <button id="btnProjects" class="btn btn-ghost" type="button">Projects</button>
+          <button id="btnExportModal" class="btn btn-primary" type="button">Export Reel</button>
+        </div>
+      </header>
+
+      <!-- Main 3-Pane Workspace -->
+      <main class="workspace" role="main">
+        <!-- Left Bin Panel -->
+        <aside class="panel panel-left" aria-label="Media and Storyboard Bin">
+          <nav class="panel-tabs" role="tablist">
+            <button id="tabMedia" class="tab-btn active" data-left-tab="media" role="tab" aria-selected="true" type="button">
+              Media
+            </button>
+            <button id="tabScript" class="tab-btn" data-left-tab="script" role="tab" aria-selected="false" type="button">
+              Script
+            </button>
+            <button id="tabTemplates" class="tab-btn" data-left-tab="templates" role="tab" aria-selected="false" type="button">
+              Templates
+            </button>
+          </nav>
+
+          <!-- Media Bin -->
+          <section id="leftPaneMedia" class="panel-body">
+            <div class="upload-dropzone" id="uploadDropzone">
+              <input id="mediaFileInput" type="file" accept="image/*,video/*,audio/*" hidden />
+              <div class="dropzone-copy">
+                <strong>Import Media</strong>
+                <span>Drop image, video, or audio (up to 25 MB)</span>
+              </div>
+              <button id="btnBrowseMedia" class="btn btn-secondary btn-sm" type="button">Browse</button>
+            </div>
+
+            <div class="bin-section">
+              <div class="section-header">
+                <h2>Cinema Library</h2>
+                <span id="assetCount" class="muted-count">0</span>
+              </div>
+              <div id="assetGrid" class="asset-grid"></div>
+            </div>
+
+            <div class="bin-section">
+              <div class="section-header">
+                <h2>Motion Backdrops</h2>
+              </div>
+              <div id="motionGrid" class="motion-grid">
+                <button class="motion-card" data-motion="amber-ember" type="button">
+                  <span class="motion-swatch swatch-amber"></span>
+                  <span>Amber Ember</span>
+                </button>
+                <button class="motion-card" data-motion="warm-studio" type="button">
+                  <span class="motion-swatch swatch-studio"></span>
+                  <span>Warm Studio</span>
+                </button>
+                <button class="motion-card" data-motion="horizon-glow" type="button">
+                  <span class="motion-swatch swatch-horizon"></span>
+                  <span>Horizon Glow</span>
+                </button>
+                <button class="motion-card" data-motion="obsidian-beam" type="button">
+                  <span class="motion-swatch swatch-obsidian"></span>
+                  <span>Obsidian Beam</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Script-to-Storyboard Bin -->
+          <section id="leftPaneScript" class="panel-body hidden">
+            <div class="script-intro">
+              <h2>Script to Storyboard</h2>
+              <p>Enter one beat per line (optional <code>[TITLE]</code> prefix). ReelCraft paces scenes, camera moves, captions, and soundtrack automatically.</p>
+            </div>
+
+            <div class="field">
+              <label for="scriptMood">Editorial Mood</label>
+              <select id="scriptMood" class="input">
+                <option value="cinematic">Cinematic · Kodak Warm + Ambient</option>
+                <option value="energetic">Energetic · Fast Cuts + Upbeat</option>
+                <option value="noir">Noir · Monochrome + Cinema Drone</option>
+                <option value="minimal">Minimal · Fuji Cool + Lo-Fi Vinyl</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="scriptInput">Beat Script</label>
+              <textarea
+                id="scriptInput"
+                class="textarea"
+                rows="8"
+                placeholder="[OPENING] Rain hits the lanterns across Shibuya alley.&#10;[CRAFT] Every morning starts with a quiet slow pour.&#10;[HORIZON] Follow the Pacific road until the light turns gold.&#10;[REELCRAFT] Cut, graded, and mastered in the cloud."
+              ></textarea>
+            </div>
+
+            <label class="checkbox-row">
+              <input id="scriptMotionOnly" type="checkbox" />
+              <span>Use procedural motion backdrops only</span>
+            </label>
+
+            <button id="btnGenerateStoryboard" class="btn btn-primary btn-full" type="button">
+              Generate Storyboard
+            </button>
+          </section>
+
+          <!-- Templates Bin -->
+          <section id="leftPaneTemplates" class="panel-body hidden">
+            <div class="script-intro">
+              <h2>Starter Templates</h2>
+              <p>Create a fresh project pre-graded and paced for vertical or widescreen formats.</p>
+            </div>
+            <div id="templateList" class="template-list"></div>
+          </section>
+        </aside>
+
+        <!-- Center Monitor Stage -->
+        <section class="stage" aria-label="Cinema Preview Monitor">
+          <div class="stage-meta">
+            <div class="stage-meta-left">
+              <span id="resolutionLabel" class="mono-tag">1080 × 1920</span>
+              <span id="sceneIndicator" class="mono-tag">Scene 1 / 4</span>
+            </div>
+            <div class="stage-meta-right">
+              <button id="btnSafeGuides" class="btn-icon-text" type="button" aria-pressed="false" title="Toggle Social Safe Area Guides">
+                Safe Guides
+              </button>
+            </div>
+          </div>
+
+          <div class="monitor-well">
+            <div id="canvasFrame" class="canvas-frame ratio-9-16">
+              <canvas id="previewCanvas" width="540" height="960"></canvas>
+              <div id="safeOverlay" class="safe-overlay hidden" aria-hidden="true">
+                <div class="safe-top"></div>
+                <div class="safe-right"></div>
+                <div class="safe-bottom"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="transport-bar">
+            <div class="transport-left">
+              <span id="timecodeDisplay" class="timecode">00:00.00</span>
+              <span class="timecode-sep">/</span>
+              <span id="durationDisplay" class="timecode muted">00:14.00</span>
+            </div>
+
+            <div class="transport-controls">
+              <button id="btnToStart" class="icon-btn" type="button" title="Jump to start (Home)" aria-label="Jump to start">
+                <svg viewBox="0 0 20 20" width="16" height="16"><path d="M5 4v12M15 4l-8 6 8 6V4z" fill="currentColor" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+              </button>
+              <button id="btnStepBack" class="icon-btn" type="button" title="Previous frame (←)" aria-label="Previous frame">
+                <svg viewBox="0 0 20 20" width="16" height="16"><path d="M12.5 5L7.5 10l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button id="btnPlayPause" class="play-btn" type="button" title="Play / Pause (Space)" aria-label="Play or Pause">
+                <svg id="iconPlay" viewBox="0 0 20 20" width="18" height="18"><path d="M6 4.2l10.5 5.8L6 15.8V4.2z" fill="currentColor"/></svg>
+                <svg id="iconPause" class="hidden" viewBox="0 0 20 20" width="18" height="18"><rect x="5" y="4" width="3.6" height="12" rx="1" fill="currentColor"/><rect x="11.4" y="4" width="3.6" height="12" rx="1" fill="currentColor"/></svg>
+              </button>
+              <button id="btnStepForward" class="icon-btn" type="button" title="Next frame (→)" aria-label="Next frame">
+                <svg viewBox="0 0 20 20" width="16" height="16"><path d="M7.5 5l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button id="btnLoop" class="icon-btn active" type="button" title="Toggle Loop" aria-label="Toggle Loop">
+                <svg viewBox="0 0 20 20" width="16" height="16"><path d="M15 7H6.5a3 3 0 0 0 0 6H9M13 4.5L15.5 7 13 9.5M5 13h8.5a3 3 0 0 0 0-6H11M7 15.5L4.5 13 7 10.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+
+            <div class="transport-right">
+              <button id="btnMute" class="icon-btn" type="button" title="Mute / Unmute Score" aria-label="Toggle Mute">
+                <svg id="iconVolOn" viewBox="0 0 20 20" width="16" height="16"><path d="M4 8h3l4-3.5v11L7 12H4V8zM14 7.5a4 4 0 0 1 0 5M16 5.5a6.5 6.5 0 0 1 0 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <svg id="iconVolOff" class="hidden" viewBox="0 0 20 20" width="16" height="16"><path d="M4 8h3l4-3.5v11L7 12H4V8zM14 8l4 4M18 8l-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Inspector Panel -->
+        <aside class="panel panel-right" aria-label="Scene, Color, and Audio Inspector">
+          <nav class="panel-tabs" role="tablist">
+            <button id="tabScene" class="tab-btn active" data-right-tab="scene" role="tab" aria-selected="true" type="button">
+              Scene
+            </button>
+            <button id="tabColor" class="tab-btn" data-right-tab="color" role="tab" aria-selected="false" type="button">
+              Color
+            </button>
+            <button id="tabAudio" class="tab-btn" data-right-tab="audio" role="tab" aria-selected="false" type="button">
+              Mix &amp; Type
+            </button>
+          </nav>
+
+          <!-- Scene Inspector -->
+          <section id="rightPaneScene" class="panel-body">
+            <div class="inspector-header">
+              <h2 id="inspectorSceneTitle">Scene 1</h2>
+              <div class="inline-actions">
+                <button id="btnDupScene" class="btn-mini" type="button" title="Duplicate scene">Copy</button>
+                <button id="btnDelScene" class="btn-mini danger" type="button" title="Delete scene">Delete</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="scTitle">Scene Label</label>
+              <input id="scTitle" class="input" type="text" maxlength="80" />
+            </div>
+
+            <div class="field">
+              <label for="scHeadline">Title Card / Kicker</label>
+              <input id="scHeadline" class="input" type="text" maxlength="80" placeholder="e.g. SHIBUYA, 19:42" />
+            </div>
+
+            <div class="field">
+              <label for="scSubtitle">Caption / Narration Line</label>
+              <textarea id="scSubtitle" class="textarea" rows="3" maxlength="220" placeholder="Caption shown during this scene..."></textarea>
+            </div>
+
+            <div class="field-range">
+              <div class="range-head">
+                <label for="scDuration">Duration</label>
+                <span id="scDurationVal" class="mono-val">3.6s</span>
+              </div>
+              <input id="scDuration" type="range" min="1" max="12" step="0.2" value="3.6" />
+            </div>
+
+            <div class="field-grid">
+              <div class="field">
+                <label for="scCamera">Camera Move</label>
+                <select id="scCamera" class="input">
+                  <option value="slow-push">Slow Push In</option>
+                  <option value="pull-out">Pull Out</option>
+                  <option value="pan-right">Pan Right</option>
+                  <option value="pan-left">Pan Left</option>
+                  <option value="static">Locked Off</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="scTransition">Transition In</label>
+                <select id="scTransition" class="input">
+                  <option value="crossfade">Crossfade</option>
+                  <option value="cut">Hard Cut</option>
+                  <option value="slide-up">Slide Up</option>
+                  <option value="whip-left">Whip Left</option>
+                  <option value="zoom-in">Zoom Punch</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field-grid">
+              <div class="field">
+                <label for="scOverlayPos">Title Layout</label>
+                <select id="scOverlayPos" class="input">
+                  <option value="bottom-left">Lower Editorial</option>
+                  <option value="center">Center Title</option>
+                  <option value="top-left">Upper Corner</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="scAccent">Accent Tone</label>
+                <div class="swatch-row" id="scAccentSwatches">
+                  <button class="color-dot" data-color="#e85d3f" style="background:#e85d3f" type="button" aria-label="Vermilion"></button>
+                  <button class="color-dot" data-color="#f59e0b" style="background:#f59e0b" type="button" aria-label="Amber"></button>
+                  <button class="color-dot" data-color="#f2ede4" style="background:#f2ede4" type="button" aria-label="Warm Ivory"></button>
+                  <button class="color-dot" data-color="#5ea3a3" style="background:#5ea3a3" type="button" aria-label="Cinema Teal"></button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Color Grading Inspector -->
+          <section id="rightPaneColor" class="panel-body hidden">
+            <div class="section-header">
+              <h2>Film Stock &amp; LUTs</h2>
+            </div>
+            <div id="gradePresets" class="preset-grid">
+              <button class="preset-chip" data-grade="kodak-warm" type="button">Kodak Warm</button>
+              <button class="preset-chip" data-grade="fuji-cool" type="button">Fuji Cool</button>
+              <button class="preset-chip" data-grade="golden-hour" type="button">Golden Hour</button>
+              <button class="preset-chip" data-grade="noir" type="button">Noir 35mm</button>
+              <button class="preset-chip" data-grade="editorial" type="button">Editorial</button>
+              <button class="preset-chip" data-grade="clean" type="button">Neutral</button>
+            </div>
+
+            <div class="slider-stack">
+              <div class="field-range">
+                <div class="range-head"><label for="grExposure">Exposure</label><span id="grExposureVal" class="mono-val">0.00</span></div>
+                <input id="grExposure" type="range" min="-0.3" max="0.3" step="0.02" value="0" />
+              </div>
+
+              <div class="field-range">
+                <div class="range-head"><label for="grContrast">Contrast</label><span id="grContrastVal" class="mono-val">1.08</span></div>
+                <input id="grContrast" type="range" min="0.7" max="1.5" step="0.02" value="1.08" />
+              </div>
+
+              <div class="field-range">
+                <div class="range-head"><label for="grSaturation">Saturation</label><span id="grSaturationVal" class="mono-val">1.06</span></div>
+                <input id="grSaturation" type="range" min="0" max="1.8" step="0.02" value="1.06" />
+              </div>
+
+              <div class="field-range">
+                <div class="range-head"><label for="grWarmth">Color Temp</label><span id="grWarmthVal" class="mono-val">+0.14</span></div>
+                <input id="grWarmth" type="range" min="-0.3" max="0.3" step="0.02" value="0.14" />
+              </div>
+
+              <div class="field-range">
+                <div class="range-head"><label for="grVignette">Lens Vignette</label><span id="grVignetteVal" class="mono-val">34%</span></div>
+                <input id="grVignette" type="range" min="0" max="0.8" step="0.02" value="0.34" />
+              </div>
+
+              <div class="field-range">
+                <div class="range-head"><label for="grGrain">35mm Grain</label><span id="grGrainVal" class="mono-val">16%</span></div>
+                <input id="grGrain" type="range" min="0" max="0.45" step="0.02" value="0.16" />
+              </div>
+
+              <div class="field-range">
+                <div class="range-head"><label for="grLetterbox">Cinema Bars</label><span id="grLetterboxVal" class="mono-val">Off</span></div>
+                <input id="grLetterbox" type="range" min="0" max="0.16" step="0.02" value="0" />
+              </div>
+            </div>
+          </section>
+
+          <!-- Mix & Captions Inspector -->
+          <section id="rightPaneAudio" class="panel-body hidden">
+            <div class="section-header">
+              <h2>Kinetic Typography</h2>
+            </div>
+
+            <label class="checkbox-row">
+              <input id="capEnabled" type="checkbox" checked />
+              <span>Render captions &amp; title cards</span>
+            </label>
+
+            <div class="field-grid">
+              <div class="field">
+                <label for="capStyle">Caption Style</label>
+                <select id="capStyle" class="input">
+                  <option value="editorial">Editorial Serif</option>
+                  <option value="kinetic">Bold Kinetic</option>
+                  <option value="cinema">Cinema Subtitle</option>
+                  <option value="minimal">Minimal Sans</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="capPosition">Vertical Zone</label>
+                <select id="capPosition" class="input">
+                  <option value="lower">Lower Third</option>
+                  <option value="center">Center Frame</option>
+                  <option value="top">Upper Frame</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field-range">
+              <div class="range-head"><label for="capScale">Type Scale</label><span id="capScaleVal" class="mono-val">100%</span></div>
+              <input id="capScale" type="range" min="0.75" max="1.4" step="0.05" value="1" />
+            </div>
+
+            <hr class="hairline" />
+
+            <div class="section-header">
+              <h2>Studio Score &amp; Audio</h2>
+            </div>
+
+            <div class="field">
+              <label for="audioTrack">Soundtrack</label>
+              <select id="audioTrack" class="input">
+                <option value="ambient-pulse">Ambient Pulse (Synth Score)</option>
+                <option value="lofi-vinyl">Lo-Fi Keys (Warm Chill)</option>
+                <option value="cinema-drone">Cinema Drone (Analog Pad)</option>
+                <option value="upbeat-cut">Upbeat Cut (120 BPM Groove)</option>
+                <option value="none">Silent / No Score</option>
+              </select>
+            </div>
+
+            <div class="field-range">
+              <div class="range-head"><label for="audioVolume">Master Gain</label><span id="audioVolumeVal" class="mono-val">72%</span></div>
+              <input id="audioVolume" type="range" min="0" max="1" step="0.02" value="0.72" />
+            </div>
+
+            <div class="field-range">
+              <div class="range-head"><label for="audioFadeOut">Outro Fade</label><span id="audioFadeOutVal" class="mono-val">1.2s</span></div>
+              <input id="audioFadeOut" type="range" min="0" max="4" step="0.2" value="1.2" />
+            </div>
+          </section>
+        </aside>
+      </main>
+
+      <!-- Multi-Track Bottom Timeline -->
+      <section class="timeline-dock" aria-label="Multi-Track Timeline">
+        <div class="timeline-toolbar">
+          <div class="timeline-toolbar-left">
+            <span class="timeline-label">TIMELINE</span>
+            <button id="btnAddScene" class="btn btn-secondary btn-sm" type="button">+ Add Scene</button>
+            <button id="btnSplitScene" class="btn btn-ghost btn-sm" type="button" title="Split current scene at playhead (S)">
+              Split
+            </button>
+          </div>
+          <div class="timeline-toolbar-right">
+            <span class="shortcut-hint">Space: Play · ←/→: Step · S: Split</span>
+          </div>
+        </div>
+
+        <div class="timeline-viewport" id="timelineViewport">
+          <div class="track-labels">
+            <div class="ruler-corner">TC</div>
+            <div class="track-label">V1 · Scenes</div>
+            <div class="track-label">T1 · Captions</div>
+            <div class="track-label">A1 · Score</div>
+          </div>
+
+          <div class="timeline-tracks" id="timelineTracks">
+            <div class="timeline-ruler" id="timelineRuler"></div>
+            <div class="track-row" id="videoTrack"></div>
+            <div class="track-row track-captions" id="captionTrack"></div>
+            <div class="track-row track-audio" id="audioTrackRow"></div>
+            <div class="playhead" id="playhead" aria-hidden="true">
+              <div class="playhead-head"></div>
+              <div class="playhead-line"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Projects Modal -->
+    <div id="projectsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="projectsModalTitle">
+      <div class="modal-card modal-wide">
+        <div class="modal-header">
+          <h2 id="projectsModalTitle">Cloud Projects</h2>
+          <button class="icon-btn modal-close" data-close-modal="projectsModal" type="button" aria-label="Close">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="new-project-bar">
+            <input id="newProjectName" class="input" type="text" placeholder="New reel title (e.g. Kyoto Autumn Cut)" />
+            <select id="newProjectTemplate" class="input">
+              <option value="tpl-editorial-film">Editorial Mini-Film (9:16)</option>
+              <option value="tpl-product-launch">Product Launch Teaser (9:16)</option>
+              <option value="tpl-cinema-widescreen">16:9 Cinema Essay</option>
+            </select>
+            <button id="btnCreateProject" class="btn btn-primary" type="button">Create</button>
+          </div>
+          <div id="projectsList" class="projects-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Export Modal -->
+    <div id="exportModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="exportModalTitle">Master &amp; Export Reel</h2>
+          <button class="icon-btn modal-close" data-close-modal="exportModal" type="button" aria-label="Close">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="export-grid">
+            <div class="field">
+              <label for="exportQuality">Output Resolution</label>
+              <select id="exportQuality" class="input">
+                <option value="720">HD 720p (Fast Web Export)</option>
+                <option value="1080">Full HD 1080p (Master Quality)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="exportBitrate">Video Bitrate</label>
+              <select id="exportBitrate" class="input">
+                <option value="6000000">6 Mbps · Social Optimized</option>
+                <option value="10000000">10 Mbps · Studio High</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="exportProgressWrap" class="export-progress hidden">
+            <div class="progress-head">
+              <span id="exportStatusText">Encoding frames...</span>
+              <span id="exportPercent" class="mono-val">0%</span>
+            </div>
+            <div class="progress-track">
+              <div id="exportProgressBar" class="progress-fill" style="width:0%"></div>
+            </div>
+          </div>
+
+          <div class="export-actions">
+            <button id="btnStartExport" class="btn btn-primary btn-full" type="button">Render &amp; Download Video (.webm)</button>
+            <button id="btnExportJson" class="btn btn-secondary btn-full" type="button">Download Project JSON</button>
+          </div>
+
+          <div class="render-history">
+            <h3>Recent Renders</h3>
+            <div id="renderHistoryList" class="render-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Region -->
+    <div id="toastHost" class="toast-host" aria-live="polite"></div>
+
+    <script type="module" src="/js/studio.js"></script>
+  </body>
+</html>
