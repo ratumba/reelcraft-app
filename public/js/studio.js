@@ -11,7 +11,17 @@ const state = {
   projects: [],
   assets: [],
   templates: [],
+  productTemplates: [],
+  models: [],
   gradePresets: {},
+  genMode: 'product',
+  selectedProductPhoto: {
+    url: '/assets/samples/product-serum.jpg',
+    name: 'Amber Glass Botanical Serum'
+  },
+  selectedModelId: 'model-aria',
+  customModel: null,
+  selectedProductTemplateId: 'prod-luxury-reveal',
   selectedSceneId: null,
   currentTime: 0,
   isPlaying: false,
@@ -289,6 +299,198 @@ function renderTemplates() {
   });
 }
 
+function renderProductPhotoPicks() {
+  const strip = $('productPhotoPicks');
+  if (!strip) return;
+  strip.innerHTML = '';
+
+  const imageAssets = state.assets.filter((a) => a.type === 'image');
+  imageAssets.forEach((asset) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `photo-pick-btn${state.selectedProductPhoto?.url === asset.url ? ' active' : ''}`;
+    btn.title = asset.name;
+    btn.innerHTML = `<img src="${asset.url}" alt="" loading="lazy" />`;
+    btn.addEventListener('click', () => {
+      selectProductPhoto(asset.url, asset.name);
+    });
+    strip.appendChild(btn);
+  });
+
+  if (state.selectedProductPhoto?.url) {
+    $('selectedProductPreview').src = state.selectedProductPhoto.url;
+    $('selectedProductLabel').textContent = state.selectedProductPhoto.name || 'Selected Product Photo';
+  }
+}
+
+function selectProductPhoto(url, name) {
+  state.selectedProductPhoto = { url, name };
+  $('selectedProductPreview').src = url;
+  $('selectedProductLabel').textContent = name || 'Product Photo';
+  const nameInput = $('prodNameInput');
+  if (nameInput && !nameInput.value.trim() && name) {
+    nameInput.placeholder = name;
+  }
+  renderProductPhotoPicks();
+}
+
+function renderModelPicker() {
+  const grid = $('modelPickerGrid');
+  if (!grid) return;
+  grid.innerHTML = '';
+
+  const entries = [...state.models];
+  if (state.customModel?.url) {
+    entries.unshift({
+      id: 'model-custom',
+      name: state.customModel.name || 'Custom Model',
+      role: 'Uploaded',
+      url: state.customModel.url
+    });
+  }
+
+  entries.forEach((model) => {
+    const isSelected =
+      (model.id === 'model-custom' && state.selectedModelId === 'model-custom') ||
+      model.id === state.selectedModelId;
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = `model-card${isSelected ? ' active' : ''}`;
+    card.setAttribute('role', 'radio');
+    card.setAttribute('aria-checked', String(isSelected));
+    card.dataset.modelId = model.id;
+
+    if (model.url) {
+      const img = document.createElement('img');
+      img.className = 'model-portrait';
+      img.src = model.url;
+      img.alt = model.name;
+      img.loading = 'lazy';
+      card.appendChild(img);
+    } else {
+      const noneBox = document.createElement('div');
+      noneBox.className = 'model-none-visual';
+      noneBox.textContent = 'No Model';
+      card.appendChild(noneBox);
+    }
+
+    const check = document.createElement('span');
+    check.className = 'model-check';
+    check.textContent = '✓';
+    card.appendChild(check);
+
+    const meta = document.createElement('div');
+    meta.className = 'model-card-meta';
+    meta.innerHTML = `<span class="model-card-name"></span><span class="model-card-role"></span>`;
+    meta.querySelector('.model-card-name').textContent = model.name;
+    meta.querySelector('.model-card-role').textContent = model.role;
+    card.appendChild(meta);
+
+    card.addEventListener('click', () => {
+      state.selectedModelId = model.id;
+      renderModelPicker();
+    });
+    grid.appendChild(card);
+  });
+}
+
+function renderProductTemplates() {
+  const list = $('productTemplateGrid');
+  if (!list) return;
+  list.innerHTML = '';
+
+  state.productTemplates.forEach((tpl) => {
+    const isSelected = state.selectedProductTemplateId === tpl.id;
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = `prod-template-card${isSelected ? ' active' : ''}`;
+    card.setAttribute('role', 'radio');
+    card.setAttribute('aria-checked', String(isSelected));
+    card.dataset.productTemplateId = tpl.id;
+    card.innerHTML = `
+      <div class="prod-template-top">
+        <span class="prod-template-name"></span>
+        <span class="prod-template-meta"></span>
+      </div>
+      <span class="prod-template-desc"></span>
+    `;
+    card.querySelector('.prod-template-name').textContent = tpl.name;
+    card.querySelector('.prod-template-meta').textContent = `${tpl.aspectRatio} · ${tpl.durationLabel}`;
+    card.querySelector('.prod-template-desc').textContent = tpl.description;
+
+    card.addEventListener('click', () => {
+      state.selectedProductTemplateId = tpl.id;
+      renderProductTemplates();
+    });
+    list.appendChild(card);
+  });
+}
+
+function switchLeftTab(tab) {
+  document.querySelectorAll('[data-left-tab]').forEach((b) => {
+    const active = b.dataset.leftTab === tab;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-selected', String(active));
+  });
+  $('leftPaneGenerate').classList.toggle('hidden', tab !== 'generate');
+  $('leftPaneMedia').classList.toggle('hidden', tab !== 'media');
+  $('leftPaneScript').classList.toggle('hidden', tab !== 'script');
+  $('leftPaneTemplates').classList.toggle('hidden', tab !== 'templates');
+}
+
+function switchGenMode(mode) {
+  state.genMode = mode;
+  document.querySelectorAll('[data-gen-mode]').forEach((b) => {
+    const active = b.dataset.genMode === mode;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-selected', String(active));
+  });
+  $('productGenPanel').classList.toggle('hidden', mode !== 'product');
+  $('promptGenPanel').classList.toggle('hidden', mode !== 'prompt');
+}
+
+function showGenerationSummary(summary) {
+  const banner = $('genResultBanner');
+  if (!banner || !summary) return;
+  banner.classList.remove('hidden');
+
+  if (summary.mode === 'product-video') {
+    $('genResultTitle').textContent = `${summary.productName} · Ready`;
+    $('genResultMeta').textContent = `${summary.aspectRatio} · ${summary.sceneCount} scenes · ${summary.totalDuration}s`;
+    $('genResultDetail').textContent =
+      `Model: ${summary.modelName} · Template: ${summary.templateName} · Look: ${summary.recommendedGrade} · Score: ${summary.recommendedAudio}`;
+  } else {
+    $('genResultTitle').textContent = `${summary.title || 'Generated Video'} · Ready`;
+    $('genResultMeta').textContent = `${summary.aspectRatio} · ${summary.sceneCount} scenes · ${summary.totalDuration}s`;
+    $('genResultDetail').textContent =
+      `Direction: ${summary.moodLabel} · Look: ${summary.recommendedGrade} · Score: ${summary.recommendedAudio}`;
+  }
+}
+
+function applyGeneratedProject(project, summary) {
+  setPlaying(false);
+  state.project = project;
+  state.selectedSceneId = project.scenes[0]?.id || null;
+  state.currentTime = 0;
+
+  $('projectNameInput').value = project.name;
+  renderer.preloadProjectMedia(project);
+  applyAspectRatioUI();
+  renderInspector();
+  renderTimeline();
+  renderExportHistory();
+  drawCurrentFrame();
+  showGenerationSummary(summary);
+  setSaveStatus('Synced', 'saved');
+
+  // Repaint crisp frames once freshly loaded images decode, then auto-preview
+  setTimeout(() => drawCurrentFrame(), 180);
+  setTimeout(() => {
+    drawCurrentFrame();
+    setPlaying(true);
+  }, 420);
+}
+
 function renderInspector() {
   if (!state.project) return;
   const scene = getSceneById(state.selectedSceneId);
@@ -303,6 +505,8 @@ function renderInspector() {
     $('scCamera').value = scene.camera || 'slow-push';
     $('scTransition').value = scene.transition || 'crossfade';
     $('scOverlayPos').value = scene.overlayPosition || 'bottom-left';
+    if ($('scLayout')) $('scLayout').value = scene.layout || 'fullscreen';
+    if ($('scBadgeText')) $('scBadgeText').value = scene.badgeText || '';
 
     document.querySelectorAll('#scAccentSwatches .color-dot').forEach((dot) => {
       dot.classList.toggle('active', dot.dataset.color?.toLowerCase() === (scene.accentColor || '#e85d3f').toLowerCase());
@@ -619,14 +823,7 @@ function bindEvents() {
   // Left & Right Panel Tabs
   document.querySelectorAll('[data-left-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const tab = btn.dataset.leftTab;
-      document.querySelectorAll('[data-left-tab]').forEach((b) => {
-        b.classList.toggle('active', b === btn);
-        b.setAttribute('aria-selected', String(b === btn));
-      });
-      $('leftPaneMedia').classList.toggle('hidden', tab !== 'media');
-      $('leftPaneScript').classList.toggle('hidden', tab !== 'script');
-      $('leftPaneTemplates').classList.toggle('hidden', tab !== 'templates');
+      switchLeftTab(btn.dataset.leftTab);
     });
   });
 
@@ -641,6 +838,179 @@ function bindEvents() {
       $('rightPaneColor').classList.toggle('hidden', tab !== 'color');
       $('rightPaneAudio').classList.toggle('hidden', tab !== 'audio');
     });
+  });
+
+  // Topbar AI Create quick jump
+  $('btnQuickGenerate')?.addEventListener('click', () => {
+    switchLeftTab('generate');
+    if (state.genMode === 'prompt') {
+      $('textVideoPrompt')?.focus();
+    } else {
+      $('prodNameInput')?.focus();
+    }
+  });
+
+  // Generator Mode Switch (Product Video vs Text to Video)
+  document.querySelectorAll('[data-gen-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      switchGenMode(btn.dataset.genMode);
+    });
+  });
+
+  // Product Photo Upload & Drag-Drop inside AI Studio
+  const prodPhotoInput = $('productPhotoInput');
+  const prodDropzone = $('productPhotoDropzone');
+  const uploadProductPhoto = async (file) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      toast('Please choose an image file (JPG, PNG, WebP) for your product photo.');
+      return;
+    }
+    try {
+      toast(`Uploading product photo ${file.name}...`);
+      const { asset } = await api.uploadAsset(file);
+      state.assets.unshift(asset);
+      renderAssets();
+      selectProductPhoto(asset.url, asset.name);
+      if (!$('prodNameInput').value.trim()) {
+        $('prodNameInput').value = asset.name;
+      }
+      toast(`Selected "${asset.name}" as product photo`);
+    } catch (err) {
+      toast(`Upload failed: ${err.message}`);
+    }
+  };
+
+  $('btnUploadProductPhoto')?.addEventListener('click', () => prodPhotoInput?.click());
+  prodDropzone?.addEventListener('click', () => prodPhotoInput?.click());
+  prodPhotoInput?.addEventListener('change', (e) => {
+    const [file] = e.target.files || [];
+    uploadProductPhoto(file);
+    prodPhotoInput.value = '';
+  });
+  prodDropzone?.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    prodDropzone.classList.add('dragover');
+  });
+  prodDropzone?.addEventListener('dragleave', () => prodDropzone.classList.remove('dragover'));
+  prodDropzone?.addEventListener('drop', (e) => {
+    e.preventDefault();
+    prodDropzone.classList.remove('dragover');
+    const [file] = e.dataTransfer?.files || [];
+    uploadProductPhoto(file);
+  });
+
+  // Custom Model Upload
+  const customModelInput = $('customModelInput');
+  $('btnUploadCustomModel')?.addEventListener('click', () => customModelInput?.click());
+  customModelInput?.addEventListener('change', async (e) => {
+    const [file] = e.target.files || [];
+    customModelInput.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      toast('Please upload an image file for your custom model.');
+      return;
+    }
+    try {
+      toast(`Uploading model portrait ${file.name}...`);
+      const { asset } = await api.uploadAsset(file);
+      state.assets.unshift(asset);
+      state.customModel = { url: asset.url, name: asset.name };
+      state.selectedModelId = 'model-custom';
+      renderAssets();
+      renderProductPhotoPicks();
+      renderModelPicker();
+      toast(`Selected custom model "${asset.name}"`);
+    } catch (err) {
+      toast(`Model upload failed: ${err.message}`);
+    }
+  });
+
+  // Feature 1: Generate Product Video
+  $('btnGenerateProductVideo')?.addEventListener('click', async () => {
+    if (!state.project) return;
+    const photoUrl = state.selectedProductPhoto?.url;
+    if (!photoUrl) {
+      toast('Please upload or choose a product photo first.');
+      return;
+    }
+    const btn = $('btnGenerateProductVideo');
+    const prevLabel = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Generating Product Video...';
+
+    try {
+      const { project, summary } = await api.generateProductVideo(state.project.id, {
+        productName: $('prodNameInput').value.trim() || state.selectedProductPhoto.name,
+        productPhotoUrl: photoUrl,
+        priceBadge: $('prodBadgeInput').value.trim(),
+        modelId: state.selectedModelId === 'model-custom' ? 'model-none' : state.selectedModelId,
+        customModelUrl: state.selectedModelId === 'model-custom' ? state.customModel?.url || '' : '',
+        templateId: state.selectedProductTemplateId,
+        prompt: $('prodPromptInput').value.trim()
+      });
+      applyGeneratedProject(project, summary);
+      toast(`Generated ${summary.sceneCount}-scene product video (${summary.totalDuration}s)`);
+    } catch (err) {
+      toast(`Generation failed: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prevLabel;
+    }
+  });
+
+  // Prompt Idea Chips
+  document.querySelectorAll('#promptIdeaChips .idea-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const box = $('textVideoPrompt');
+      if (!box) return;
+      box.value = chip.dataset.prompt || '';
+      box.focus();
+    });
+  });
+
+  // Feature 2: Generate Video from Text Description
+  $('btnGenerateFromPrompt')?.addEventListener('click', async () => {
+    if (!state.project) return;
+    const prompt = $('textVideoPrompt').value.trim();
+    if (!prompt) {
+      toast('Describe the kind of video you want to make first.');
+      $('textVideoPrompt')?.focus();
+      return;
+    }
+    const btn = $('btnGenerateFromPrompt');
+    const prevLabel = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Directing Video...';
+
+    try {
+      const { project, summary } = await api.generateFromPrompt(state.project.id, {
+        prompt,
+        aspectRatio: $('promptAspectRatio').value,
+        durationPreset: $('promptDuration').value,
+        stylePreset: $('promptStyle').value,
+        useMotionOnly: $('promptMotionOnly').checked
+      });
+      applyGeneratedProject(project, summary);
+      toast(`Generated "${summary.title}" (${summary.sceneCount} scenes · ${summary.totalDuration}s)`);
+    } catch (err) {
+      toast(`Generation failed: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prevLabel;
+    }
+  });
+
+  // Generation Result Quick Actions
+  $('btnReplayGenerated')?.addEventListener('click', () => {
+    state.currentTime = 0;
+    drawCurrentFrame();
+    setPlaying(true);
+  });
+  $('btnExportGenerated')?.addEventListener('click', () => {
+    setPlaying(false);
+    renderExportHistory();
+    $('exportModal').classList.remove('hidden');
   });
 
   // Topbar controls
@@ -754,6 +1124,7 @@ function bindEvents() {
       const { asset } = await api.uploadAsset(file);
       state.assets.unshift(asset);
       renderAssets();
+      renderProductPhotoPicks();
       toast(`Uploaded "${asset.name}" to studio library`);
     } catch (err) {
       toast(`Upload failed: ${err.message}`);
@@ -827,6 +1198,8 @@ function bindEvents() {
   bindSceneField('scCamera', 'camera');
   bindSceneField('scTransition', 'transition');
   bindSceneField('scOverlayPos', 'overlayPosition');
+  if ($('scLayout')) bindSceneField('scLayout', 'layout');
+  if ($('scBadgeText')) bindSceneField('scBadgeText', 'badgeText');
 
   document.querySelectorAll('#scAccentSwatches .color-dot').forEach((dot) => {
     dot.addEventListener('click', () => {
@@ -1067,12 +1440,30 @@ async function boot() {
 
     $('regionChip').textContent = `fly · ${health.region || 'local'}`;
     state.templates = tplRes.templates || [];
+    state.productTemplates = tplRes.productTemplates || [];
+    state.models = tplRes.models || [];
     state.gradePresets = tplRes.gradePresets || {};
     state.assets = assetRes.assets || [];
     state.projects = projRes.projects || [];
 
+    const firstProductAsset =
+      state.assets.find((a) => a.type === 'image' && a.isProduct) ||
+      state.assets.find((a) => a.type === 'image');
+    if (firstProductAsset) {
+      state.selectedProductPhoto = { url: firstProductAsset.url, name: firstProductAsset.name };
+    }
+    if (state.models.length > 0) {
+      state.selectedModelId = state.models[0].id;
+    }
+    if (state.productTemplates.length > 0) {
+      state.selectedProductTemplateId = state.productTemplates[0].id;
+    }
+
     renderAssets();
     renderTemplates();
+    renderProductPhotoPicks();
+    renderModelPicker();
+    renderProductTemplates();
 
     if (state.projects.length > 0) {
       await loadProject(state.projects[0].id);

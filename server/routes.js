@@ -2,8 +2,9 @@ import express from 'express';
 import multer from 'multer';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { GRADE_PRESETS, REEL_TEMPLATES } from './store.js';
+import { GRADE_PRESETS, PRODUCT_TEMPLATES, REEL_TEMPLATES, STUDIO_MODELS } from './store.js';
 import { generateStoryboardFromScript } from './storyboard.js';
+import { generateProductVideo, generateVideoFromPrompt } from './generator.js';
 
 const ALLOWED_MIME = new Set([
   'image/jpeg',
@@ -61,10 +62,12 @@ export function createApiRouter(store) {
     }
   });
 
-  // Templates & grade presets
+  // Templates, product templates, studio models & grade presets
   router.get('/templates', (_req, res) => {
     res.json({
       templates: REEL_TEMPLATES,
+      productTemplates: PRODUCT_TEMPLATES,
+      models: STUDIO_MODELS,
       gradePresets: GRADE_PRESETS
     });
   });
@@ -173,6 +176,131 @@ export function createApiRouter(store) {
       });
     } catch (err) {
       if (err.message?.includes('Script text is required')) {
+        return res.status(400).json({ error: err.message });
+      }
+      next(err);
+    }
+  });
+
+  // Product Video Generator (Product Photo + Chosen Model + Chosen Template + optional prompt)
+  router.post('/projects/:id/generate-product-video', async (req, res, next) => {
+    try {
+      const project = store.getProject(req.params.id);
+      if (!project) {
+        return res.status(404).json({ error: 'Project not found' });
+      }
+      const {
+        productName,
+        productPhotoUrl,
+        productTagline,
+        priceBadge,
+        modelId,
+        customModelUrl,
+        templateId,
+        prompt,
+        aspectRatio,
+        renameProject = true
+      } = req.body || {};
+
+      const generated = generateProductVideo({
+        productName,
+        productPhotoUrl,
+        productTagline,
+        priceBadge,
+        modelId,
+        customModelUrl,
+        templateId,
+        prompt,
+        aspectRatio
+      });
+
+      const updated = await store.updateProject(project.id, {
+        name: renameProject ? generated.projectName : project.name,
+        aspectRatio: generated.aspectRatio,
+        scenes: generated.scenes,
+        grade: generated.grade,
+        audio: {
+          ...project.audio,
+          track: generated.audioTrack
+        },
+        captions: {
+          ...project.captions,
+          enabled: true,
+          style: generated.captionStyle
+        },
+        generationMeta: {
+          ...generated.summary,
+          generatedAt: new Date().toISOString()
+        }
+      });
+
+      res.json({
+        project: updated,
+        summary: generated.summary
+      });
+    } catch (err) {
+      if (err.message?.includes('product photo is required')) {
+        return res.status(400).json({ error: err.message });
+      }
+      next(err);
+    }
+  });
+
+  // Text-to-Video Generator (Natural-language prompt describing what video to make)
+  router.post('/projects/:id/generate-from-prompt', async (req, res, next) => {
+    try {
+      const project = store.getProject(req.params.id);
+      if (!project) {
+        return res.status(404).json({ error: 'Project not found' });
+      }
+      const {
+        prompt,
+        aspectRatio,
+        durationPreset,
+        stylePreset,
+        useMotionOnly,
+        productPhotoUrl,
+        modelId,
+        renameProject = true
+      } = req.body || {};
+
+      const generated = generateVideoFromPrompt({
+        prompt,
+        aspectRatio,
+        durationPreset,
+        stylePreset,
+        useMotionOnly: Boolean(useMotionOnly),
+        availableAssets: store.listAssets(),
+        productPhotoUrl,
+        modelId
+      });
+
+      const updated = await store.updateProject(project.id, {
+        name: renameProject ? generated.projectName : project.name,
+        aspectRatio: generated.aspectRatio,
+        scenes: generated.scenes,
+        grade: generated.grade,
+        audio: {
+          ...project.audio,
+          track: generated.audioTrack
+        },
+        captions: {
+          ...project.captions,
+          enabled: true,
+          style: generated.captionStyle
+        },
+        generationMeta: {
+          ...generated.summary,
+          generatedAt: new Date().toISOString()
+        }
+      });
+
+      res.json({
+        project: updated,
+        summary: generated.summary
+      });
+    } catch (err) {
+      if (err.message?.includes('Please describe')) {
         return res.status(400).json({ error: err.message });
       }
       next(err);

@@ -4,6 +4,24 @@ import crypto from 'node:crypto';
 
 export const BUILTIN_ASSETS = [
   {
+    id: 'sample-product-serum',
+    name: 'Amber Glass Botanical Serum',
+    category: 'Product Studio',
+    type: 'image',
+    url: '/assets/samples/product-serum.jpg',
+    builtin: true,
+    isProduct: true
+  },
+  {
+    id: 'sample-product-headphones',
+    name: 'Obsidian Bronze Headphones',
+    category: 'Product Studio',
+    type: 'image',
+    url: '/assets/samples/product-headphones.jpg',
+    builtin: true,
+    isProduct: true
+  },
+  {
     id: 'sample-tokyo-rain',
     name: 'Shibuya Lantern Alley',
     category: 'Cinema 35mm',
@@ -17,7 +35,8 @@ export const BUILTIN_ASSETS = [
     category: 'Studio Craft',
     type: 'image',
     url: '/assets/samples/coffee-pour.jpg',
-    builtin: true
+    builtin: true,
+    isProduct: true
   },
   {
     id: 'sample-coastal-drive',
@@ -33,7 +52,129 @@ export const BUILTIN_ASSETS = [
     category: 'Filmmaking',
     type: 'image',
     url: '/assets/samples/studio-lens.jpg',
-    builtin: true
+    builtin: true,
+    isProduct: true
+  }
+];
+
+export const STUDIO_MODELS = [
+  {
+    id: 'model-aria',
+    name: 'Aria Chen',
+    role: 'Beauty & Minimal',
+    vibe: 'Warm natural sunlit studio editorial',
+    url: '/assets/models/aria-beauty.jpg',
+    accentColor: '#e85d3f',
+    recommendedGrade: 'kodak-warm'
+  },
+  {
+    id: 'model-marcus',
+    name: 'Marcus Vance',
+    role: 'Tech & Street',
+    vibe: 'Moody architectural slate & amber rim',
+    url: '/assets/models/marcus-tech.jpg',
+    accentColor: '#f59e0b',
+    recommendedGrade: 'editorial'
+  },
+  {
+    id: 'model-sofia',
+    name: 'Sofia Reyes',
+    role: 'Luxury & Fashion',
+    vibe: 'Golden hour luxury campaign framing',
+    url: '/assets/models/sofia-luxury.jpg',
+    accentColor: '#f59e0b',
+    recommendedGrade: 'golden-hour'
+  },
+  {
+    id: 'model-kenji',
+    name: 'Kenji Sato',
+    role: 'Craft & Design',
+    vibe: 'Sunlit artisan workshop & industrial design',
+    url: '/assets/models/kenji-craft.jpg',
+    accentColor: '#e85d3f',
+    recommendedGrade: 'kodak-warm'
+  },
+  {
+    id: 'model-none',
+    name: 'Product Only',
+    role: 'Macro Studio',
+    vibe: 'Pure hero product focus with no presenter',
+    url: '',
+    accentColor: '#f2ede4',
+    recommendedGrade: 'editorial'
+  }
+];
+
+export const PRODUCT_TEMPLATES = [
+  {
+    id: 'prod-luxury-reveal',
+    name: 'Luxury Hero Reveal',
+    category: 'Product Ad',
+    aspectRatio: '9:16',
+    durationLabel: '14s · 4 scenes',
+    description: 'Slow-burn cinema lighting with model editorial intro, pedestal spotlight, and luxury CTA.',
+    gradePreset: 'golden-hour',
+    audioTrack: 'ambient-pulse',
+    captionStyle: 'editorial',
+    accentColor: '#f59e0b',
+    motionStyle: 'warm-studio',
+    pacing: 'measured'
+  },
+  {
+    id: 'prod-ugc-unboxing',
+    name: 'Creator UGC Spotlight',
+    category: 'Social Ad',
+    aspectRatio: '9:16',
+    durationLabel: '12s · 4 scenes',
+    description: 'High-retention creator hook with model callout card, split showcase, and kinetic captions.',
+    gradePreset: 'editorial',
+    audioTrack: 'upbeat-cut',
+    captionStyle: 'kinetic',
+    accentColor: '#e85d3f',
+    motionStyle: 'amber-ember',
+    pacing: 'energetic'
+  },
+  {
+    id: 'prod-minimal-studio',
+    name: 'Minimal Studio Lookbook',
+    category: 'Lookbook',
+    aspectRatio: '9:16',
+    durationLabel: '13s · 4 scenes',
+    description: 'Clean gallery framing with floating product stage, cool Fuji grading, and minimal typography.',
+    gradePreset: 'fuji-cool',
+    audioTrack: 'lofi-vinyl',
+    captionStyle: 'minimal',
+    accentColor: '#f2ede4',
+    motionStyle: 'obsidian-beam',
+    pacing: 'calm'
+  },
+  {
+    id: 'prod-flash-drop',
+    name: 'High-Energy Flash Drop',
+    category: 'Launch',
+    aspectRatio: '9:16',
+    durationLabel: '11s · 5 scenes',
+    description: 'Punchy rapid cuts, zoom punches, and bold drop badges built for product launches.',
+    gradePreset: 'editorial',
+    audioTrack: 'upbeat-cut',
+    captionStyle: 'kinetic',
+    accentColor: '#e85d3f',
+    motionStyle: 'amber-ember',
+    pacing: 'fast'
+  },
+  {
+    id: 'prod-widescreen-spot',
+    name: '16:9 Brand Commercial',
+    category: 'Widescreen',
+    aspectRatio: '16:9',
+    durationLabel: '15s · 4 scenes',
+    description: 'Anamorphic widescreen campaign spot with split model/product framing and cinema subtitles.',
+    gradePreset: 'kodak-warm',
+    audioTrack: 'cinema-drone',
+    captionStyle: 'cinema',
+    accentColor: '#f59e0b',
+    motionStyle: 'horizon-glow',
+    pacing: 'measured'
   }
 ];
 
@@ -409,6 +550,11 @@ export class StudioStore {
             title: String(sc.title || `Scene ${i + 1}`).slice(0, 80),
             mediaType: ['image', 'video', 'motion'].includes(sc.mediaType) ? sc.mediaType : 'motion',
             mediaUrl: typeof sc.mediaUrl === 'string' ? sc.mediaUrl : '',
+            layout: ['fullscreen', 'product-stage', 'split-showcase', 'model-callout'].includes(sc.layout)
+              ? sc.layout
+              : 'fullscreen',
+            overlayImageUrl: typeof sc.overlayImageUrl === 'string' ? sc.overlayImageUrl : '',
+            badgeText: String(sc.badgeText ?? '').slice(0, 48),
             motionStyle: typeof sc.motionStyle === 'string' ? sc.motionStyle : 'amber-ember',
             duration: Math.max(1.0, Math.min(20.0, Number(sc.duration) || 3.5)),
             camera: ['slow-push', 'pull-out', 'pan-left', 'pan-right', 'static'].includes(sc.camera)
@@ -425,6 +571,8 @@ export class StudioStore {
             accentColor: typeof sc.accentColor === 'string' ? sc.accentColor : '#e85d3f'
           }))
         : existing.scenes,
+      generationMeta:
+        updates.generationMeta !== undefined ? updates.generationMeta : existing.generationMeta || null,
       updatedAt: new Date().toISOString()
     };
     this.state.projects[idx] = next;

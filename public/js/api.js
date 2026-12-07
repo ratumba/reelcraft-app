@@ -38,6 +38,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
+  generateProductVideo: (id, payload) =>
+    request(`/api/projects/${encodeURIComponent(id)}/generate-product-video`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  generateFromPrompt: (id, payload) =>
+    request(`/api/projects/${encodeURIComponent(id)}/generate-from-prompt`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
   logRender: (id, payload) =>
     request(`/api/projects/${encodeURIComponent(id)}/renders`, {
       method: 'POST',

@@ -63,6 +63,7 @@
         </div>
 
         <div class="topbar-right">
+          <button id="btnQuickGenerate" class="btn btn-secondary" type="button">AI Create</button>
           <button id="btnProjects" class="btn btn-ghost" type="button">Projects</button>
           <button id="btnExportModal" class="btn btn-primary" type="button">Export Reel</button>
         </div>
@@ -71,9 +72,12 @@
       <!-- Main 3-Pane Workspace -->
       <main class="workspace" role="main">
         <!-- Left Bin Panel -->
-        <aside class="panel panel-left" aria-label="Media and Storyboard Bin">
-          <nav class="panel-tabs" role="tablist">
-            <button id="tabMedia" class="tab-btn active" data-left-tab="media" role="tab" aria-selected="true" type="button">
+        <aside class="panel panel-left" aria-label="AI Studio, Media, and Storyboard Bin">
+          <nav class="panel-tabs panel-tabs-4" role="tablist">
+            <button id="tabGenerate" class="tab-btn active" data-left-tab="generate" role="tab" aria-selected="true" type="button">
+              Create
+            </button>
+            <button id="tabMedia" class="tab-btn" data-left-tab="media" role="tab" aria-selected="false" type="button">
               Media
             </button>
             <button id="tabScript" class="tab-btn" data-left-tab="script" role="tab" aria-selected="false" type="button">
@@ -84,8 +88,175 @@
             </button>
           </nav>
 
+          <!-- AI Video Generator Bin (Product Video + Text-to-Video) -->
+          <section id="leftPaneGenerate" class="panel-body">
+            <div class="mode-switch" role="tablist" aria-label="Video Generation Mode">
+              <button id="genModeProduct" class="mode-btn active" data-gen-mode="product" role="tab" aria-selected="true" type="button">
+                Product Video
+              </button>
+              <button id="genModePrompt" class="mode-btn" data-gen-mode="prompt" role="tab" aria-selected="false" type="button">
+                Text to Video
+              </button>
+            </div>
+
+            <!-- Feature 1: Product Video Generator -->
+            <div id="productGenPanel" class="gen-stack">
+              <div class="gen-step">
+                <div class="section-header">
+                  <h2>1 · Product Photo</h2>
+                  <button id="btnUploadProductPhoto" class="btn-mini" type="button">+ Upload</button>
+                </div>
+                <input id="productPhotoInput" type="file" accept="image/*" hidden />
+                <div id="productPhotoDropzone" class="product-photo-box">
+                  <img id="selectedProductPreview" class="product-photo-thumb" src="/assets/samples/product-serum.jpg" alt="Selected product photo" />
+                  <div class="product-photo-info">
+                    <strong id="selectedProductLabel">Amber Glass Botanical Serum</strong>
+                    <span>Drop a product photo here or pick below</span>
+                  </div>
+                </div>
+                <div id="productPhotoPicks" class="photo-pick-strip" aria-label="Quick pick product photo"></div>
+
+                <div class="field-grid-product">
+                  <div class="field">
+                    <label for="prodNameInput">Product Name</label>
+                    <input id="prodNameInput" class="input" type="text" maxlength="60" placeholder="Botanical Glow Serum" />
+                  </div>
+                  <div class="field">
+                    <label for="prodBadgeInput">Badge / Offer</label>
+                    <input id="prodBadgeInput" class="input" type="text" maxlength="40" placeholder="$68 · Limited" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="gen-step">
+                <div class="section-header">
+                  <h2>2 · Choose Model</h2>
+                  <button id="btnUploadCustomModel" class="btn-mini" type="button">+ Custom</button>
+                </div>
+                <input id="customModelInput" type="file" accept="image/*" hidden />
+                <div id="modelPickerGrid" class="model-grid" role="radiogroup" aria-label="Choose presenter model"></div>
+              </div>
+
+              <div class="gen-step">
+                <div class="section-header">
+                  <h2>3 · Choose Template</h2>
+                </div>
+                <div id="productTemplateGrid" class="prod-template-list" role="radiogroup" aria-label="Choose product video template"></div>
+              </div>
+
+              <div class="gen-step">
+                <div class="field">
+                  <label for="prodPromptInput">4 · Describe Your Video (Optional)</label>
+                  <textarea
+                    id="prodPromptInput"
+                    class="textarea"
+                    rows="3"
+                    maxlength="500"
+                    placeholder="e.g. Warm golden-hour luxury skincare commercial highlighting botanical glow, calm rhythm, and an elegant closing offer."
+                  ></textarea>
+                </div>
+              </div>
+
+              <button id="btnGenerateProductVideo" class="btn btn-primary btn-full" type="button">
+                Generate Product Video
+              </button>
+            </div>
+
+            <!-- Feature 2: Text-to-Video Generator -->
+            <div id="promptGenPanel" class="gen-stack hidden">
+              <div class="script-intro">
+                <h2>Describe Your Video</h2>
+                <p>Tell ReelCraft what kind of video you want to make — mood, subject, pacing, format, and style.</p>
+              </div>
+
+              <div class="field">
+                <label for="textVideoPrompt">Video Description</label>
+                <textarea
+                  id="textVideoPrompt"
+                  class="textarea"
+                  rows="5"
+                  maxlength="800"
+                  placeholder="Example: Create a moody 15-second luxury perfume commercial with warm golden-hour lighting, slow editorial pacing, serif titles, and an ambient synth score..."
+                ></textarea>
+              </div>
+
+              <div class="prompt-ideas">
+                <span class="prompt-ideas-label">Try an idea</span>
+                <div id="promptIdeaChips" class="idea-chips">
+                  <button class="idea-chip" type="button" data-prompt="Create a 14-second golden-hour luxury botanical serum commercial with warm editorial lighting, elegant serif typography, and a calm ambient pulse soundtrack.">
+                    Luxury Serum Ad
+                  </button>
+                  <button class="idea-chip" type="button" data-prompt="Make a fast-paced 11-second wireless headphones launch teaser with energetic upbeat cuts, bold kinetic captions, and sleek dark studio energy.">
+                    Tech Audio Launch
+                  </button>
+                  <button class="idea-chip" type="button" data-prompt="A cozy morning artisan ceramic pour-over coffee reel with Kodak warm film grain, lo-fi vinyl chill music, and slow intimate framing.">
+                    Artisan Coffee Reel
+                  </button>
+                  <button class="idea-chip" type="button" data-prompt="Direct a 16:9 widescreen monochrome noir 35mm film diary of rainy Tokyo lantern alleys at midnight with cinema subtitles and a deep analog drone score.">
+                    Tokyo Noir 16:9
+                  </button>
+                </div>
+              </div>
+
+              <div class="field-grid">
+                <div class="field">
+                  <label for="promptAspectRatio">Format</label>
+                  <select id="promptAspectRatio" class="input">
+                    <option value="auto">Auto from text</option>
+                    <option value="9:16">9:16 Vertical Reel</option>
+                    <option value="1:1">1:1 Square Feed</option>
+                    <option value="16:9">16:9 Widescreen</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="promptDuration">Length</label>
+                  <select id="promptDuration" class="input">
+                    <option value="auto">Auto pacing</option>
+                    <option value="10">~10s Snappy</option>
+                    <option value="15">~15s Standard</option>
+                    <option value="20">~20s Extended</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="promptStyle">Visual Look</label>
+                <select id="promptStyle" class="input">
+                  <option value="auto">Auto-detect from description</option>
+                  <option value="kodak-warm">Kodak Warm 35mm</option>
+                  <option value="golden-hour">Golden Hour Luxury</option>
+                  <option value="editorial">Editorial Commercial</option>
+                  <option value="fuji-cool">Fuji Cool Minimal</option>
+                  <option value="noir">Noir 35mm Monochrome</option>
+                </select>
+              </div>
+
+              <label class="checkbox-row">
+                <input id="promptMotionOnly" type="checkbox" />
+                <span>Use procedural motion backdrops only</span>
+              </label>
+
+              <button id="btnGenerateFromPrompt" class="btn btn-primary btn-full" type="button">
+                Generate Video from Text
+              </button>
+            </div>
+
+            <!-- Last Generation Summary Card -->
+            <div id="genResultBanner" class="gen-result hidden" aria-live="polite">
+              <div class="gen-result-head">
+                <strong id="genResultTitle">Video Ready</strong>
+                <span id="genResultMeta" class="mono-val">4 scenes · 14.0s</span>
+              </div>
+              <p id="genResultDetail" class="gen-result-detail"></p>
+              <div class="gen-result-actions">
+                <button id="btnReplayGenerated" class="btn btn-secondary btn-sm" type="button">Replay</button>
+                <button id="btnExportGenerated" class="btn btn-primary btn-sm" type="button">Export .webm</button>
+              </div>
+            </div>
+          </section>
+
           <!-- Media Bin -->
-          <section id="leftPaneMedia" class="panel-body">
+          <section id="leftPaneMedia" class="panel-body hidden">
             <div class="upload-dropzone" id="uploadDropzone">
               <input id="mediaFileInput" type="file" accept="image/*,video/*,audio/*" hidden />
               <div class="dropzone-copy">
@@ -324,6 +495,22 @@
                   <button class="color-dot" data-color="#f2ede4" style="background:#f2ede4" type="button" aria-label="Warm Ivory"></button>
                   <button class="color-dot" data-color="#5ea3a3" style="background:#5ea3a3" type="button" aria-label="Cinema Teal"></button>
                 </div>
+              </div>
+            </div>
+
+            <div class="field-grid">
+              <div class="field">
+                <label for="scLayout">Frame Layout</label>
+                <select id="scLayout" class="input">
+                  <option value="fullscreen">Full Frame</option>
+                  <option value="product-stage">Product Stage</option>
+                  <option value="split-showcase">Split Showcase</option>
+                  <option value="model-callout">Model Callout</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="scBadgeText">Badge Pill</label>
+                <input id="scBadgeText" class="input" type="text" maxlength="48" placeholder="e.g. $68 · NEW" />
               </div>
             </div>
           </section>
