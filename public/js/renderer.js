@@ -40,9 +40,10 @@ function wrapLines(ctx, text, maxWidth) {
 }
 
 export class ReelRenderer {
-  constructor(canvas) {
+  constructor(canvas, { onMediaLoaded = null } = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: false });
+    this.onMediaLoaded = onMediaLoaded;
     this.imageCache = new Map();
     this.videoCache = new Map();
     this.grainCanvas = this._createGrainTile();
@@ -84,41 +85,129 @@ export class ReelRenderer {
       if (scene.mediaType === 'image' && scene.mediaUrl) {
         this._getImage(scene.mediaUrl);
       } else if (scene.mediaType === 'video' && scene.mediaUrl) {
-        this._getVideo(scene.mediaUrl);
+        this._getVideo(this._videoKey(scene), scene.mediaUrl);
       }
     }
+  }
+
+  async waitForProjectMedia(project, timeoutMs = 5000) {
+    if (!project?.scenes?.length) return;
+    const waiters = [];
+    for (const scene of project.scenes) {
+      if (scene.mediaType === 'image' && scene.mediaUrl) {
+        const img = this._getImage(scene.mediaUrl);
+        if (!img.complete) {
+          waiters.push(
+            new Promise((resolve) => {
+              const done = () => resolve();
+              img.addEventListener('load', done, { once: true });
+              img.addEventListener('error', done, { once: true });
+            })
+          );
+        }
+      } else if (scene.mediaType === 'video' && scene.mediaUrl) {
+        const vid = this._getVideo(this._videoKey(scene), scene.mediaUrl);
+        if (vid.readyState < 2) {
+          waiters.push(
+            new Promise((resolve) => {
+              const done = () => resolve();
+              vid.addEventListener('loadeddata', done, { once: true });
+              vid.addEventListener('error', done, { once: true });
+            })
+          );
+        }
+      }
+    }
+    if (!waiters.length) return;
+    await Promise.race([
+      Promise.all(waiters),
+      new Promise((resolve) => setTimeout(resolve, timeoutMs))
+    ]);
+  }
+
+  evictMediaUrl(url) {
+    if (!url) return;
+    this.imageCache.delete(url);
+    for (const [key, vid] of this.videoCache.entries()) {
+      if (key.endsWith(`:${url}`)) {
+        try {
+          vid.pause();
+          vid.removeAttribute('src');
+          vid.load();
+        } catch {
+          // ignore
+        }
+        this.videoCache.delete(key);
+      }
+    }
+  }
+
+  pauseAllVideos() {
+    for (const vid of this.videoCache.values()) {
+      try {
+        if (!vid.paused) vid.pause();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  _videoKey(scene) {
+    return `${scene.id || 'scene'}:${scene.mediaUrl}`;
   }
 
   _getImage(url) {
     if (this.imageCache.has(url)) return this.imageCache.get(url);
     const img = new Image();
     img.crossOrigin = 'anonymous';
+    img.addEventListener('load', () => {
+      this.onMediaLoaded?.(url);
+    });
+    img.addEventListener('error', () => {
+      // Evict failed entries so transient errors can be retried
+      if (this.imageCache.get(url) === img) {
+        this.imageCache.delete(url);
+      }
+    });
     img.src = url;
     this.imageCache.set(url, img);
     return img;
   }
 
-  _getVideo(url) {
-    if (this.videoCache.has(url)) return this.videoCache.get(url);
+  _getVideo(cacheKey, url) {
+    if (this.videoCache.has(cacheKey)) return this.videoCache.get(cacheKey);
     const vid = document.createElement('video');
     vid.crossOrigin = 'anonymous';
-    vid.src = url;
     vid.muted = true;
     vid.loop = true;
     vid.playsInline = true;
     vid.preload = 'auto';
-    this.videoCache.set(url, vid);
+    vid.addEventListener('loadeddata', () => {
+      this.onMediaLoaded?.(url);
+    });
+    vid.addEventListener('seeked', () => {
+      if (vid.paused) {
+        this.onMediaLoaded?.(url);
+      }
+    });
+    vid.addEventListener('error', () => {
+      if (this.videoCache.get(cacheKey) === vid) {
+        this.videoCache.delete(cacheKey);
+      }
+    });
+    vid.src = url;
+    this.videoCache.set(cacheKey, vid);
     return vid;
   }
 
   getTimelineState(project, timeSec) {
     const scenes = project?.scenes || [];
     if (!scenes.length) {
-      return { scene: null, prevScene: null, index: 0, localTime: 0, progress: 0, totalDuration: 0 };
+      return { scene: null, prevScene: null, index: 0, sceneStart: 0, localTime: 0, progress: 0, totalDuration: 0 };
     }
     let cursor = 0;
     const totalDuration = scenes.reduce((sum, s) => sum + (Number(s.duration) || 3), 0);
-    const clamped = Math.max(0, Math.min(totalDuration - 0.0001, timeSec));
+    const clamped = Math.max(0, Math.min(Math.max(0, totalDuration - 0.0001), timeSec));
     for (let i = 0; i < scenes.length; i += 1) {
       const dur = Number(scenes[i].duration) || 3;
       if (clamped < cursor + dur || i === scenes.length - 1) {
@@ -135,10 +224,10 @@ export class ReelRenderer {
       }
       cursor += dur;
     }
-    return { scene: scenes[0], prevScene: null, index: 0, localTime: 0, progress: 0, totalDuration };
+    return { scene: scenes[0], prevScene: null, index: 0, sceneStart: 0, localTime: 0, progress: 0, totalDuration };
   }
 
-  renderFrame(project, timeSec, targetCanvas = this.canvas) {
+  renderFrame(project, timeSec, targetCanvas = this.canvas, { isPlaying = false } = {}) {
     const ctx = targetCanvas.getContext('2d', { alpha: false });
     const w = targetCanvas.width;
     const h = targetCanvas.height;
@@ -159,16 +248,38 @@ export class ReelRenderer {
     const inTransition = Boolean(prevScene && transitionDur > 0 && localTime < transitionDur);
     const transT = inTransition ? easeInOutCubic(localTime / transitionDur) : 1;
 
-    // Build CSS color filter string for GPU-accelerated grading
-    const brightness = (1 + (Number(grade.exposure) || 0)).toFixed(3);
-    const contrast = (Number(grade.contrast) || 1).toFixed(3);
-    const saturate = (Number(grade.saturation) ?? 1).toFixed(3);
+    // Pause inactive video elements so only visible scenes decode/play
+    const activeVideoKeys = new Set();
+    if (scene.mediaType === 'video' && scene.mediaUrl) {
+      activeVideoKeys.add(this._videoKey(scene));
+    }
+    if (inTransition && prevScene?.mediaType === 'video' && prevScene.mediaUrl) {
+      activeVideoKeys.add(this._videoKey(prevScene));
+    }
+    for (const [key, vid] of this.videoCache.entries()) {
+      if (!activeVideoKeys.has(key) && !vid.paused) {
+        try {
+          vid.pause();
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    // Build CSS color filter string safely (avoid NaN breaking the whole filter)
+    const expNum = Number(grade.exposure);
+    const conNum = Number(grade.contrast);
+    const satNum = Number(grade.saturation);
+    const brightness = (1 + (Number.isFinite(expNum) ? expNum : 0)).toFixed(3);
+    const contrast = (Number.isFinite(conNum) ? conNum : 1).toFixed(3);
+    const saturate = (Number.isFinite(satNum) ? satNum : 1).toFixed(3);
     ctx.filter = `brightness(${brightness}) contrast(${contrast}) saturate(${saturate})`;
 
     if (inTransition && prevScene) {
+      const prevDur = Number(prevScene.duration) || 3;
       // Draw outgoing scene first
       ctx.save();
-      this._drawSceneBackdrop(ctx, prevScene, w, h, 1.0, timeSec);
+      this._drawSceneBackdrop(ctx, prevScene, w, h, 1.0, timeSec, prevDur, isPlaying);
       ctx.restore();
 
       // Draw incoming scene with transition transform
@@ -188,11 +299,11 @@ export class ReelRenderer {
         ctx.translate(-w / 2, -h / 2);
         ctx.globalAlpha = transT;
       }
-      this._drawSceneBackdrop(ctx, scene, w, h, progress, timeSec);
+      this._drawSceneBackdrop(ctx, scene, w, h, progress, timeSec, localTime, isPlaying);
       ctx.restore();
     } else {
       ctx.save();
-      this._drawSceneBackdrop(ctx, scene, w, h, progress, timeSec);
+      this._drawSceneBackdrop(ctx, scene, w, h, progress, timeSec, localTime, isPlaying);
       ctx.restore();
     }
 
@@ -211,18 +322,39 @@ export class ReelRenderer {
       ctx.restore();
     }
 
+    const captionsEnabled = project.captions?.enabled !== false;
+    const layout = this._resolveTypographyLayout(scene, project.captions || {});
+
     // Subtle readability gradient behind captions
-    const scrim = ctx.createLinearGradient(0, h * 0.42, 0, h);
-    scrim.addColorStop(0, 'rgba(6, 7, 10, 0)');
-    scrim.addColorStop(0.55, 'rgba(6, 7, 10, 0.25)');
-    scrim.addColorStop(1, 'rgba(6, 7, 10, 0.78)');
-    ctx.fillStyle = scrim;
-    ctx.fillRect(0, 0, w, h);
+    if (captionsEnabled && ((scene.headline || '').trim() || (scene.subtitle || '').trim())) {
+      if (layout.vertical === 'top') {
+        const topScrim = ctx.createLinearGradient(0, 0, 0, h * 0.45);
+        topScrim.addColorStop(0, 'rgba(6, 7, 10, 0.72)');
+        topScrim.addColorStop(0.55, 'rgba(6, 7, 10, 0.24)');
+        topScrim.addColorStop(1, 'rgba(6, 7, 10, 0)');
+        ctx.fillStyle = topScrim;
+        ctx.fillRect(0, 0, w, h);
+      } else {
+        const scrim = ctx.createLinearGradient(0, h * 0.42, 0, h);
+        scrim.addColorStop(0, 'rgba(6, 7, 10, 0)');
+        scrim.addColorStop(0.55, 'rgba(6, 7, 10, 0.25)');
+        scrim.addColorStop(1, 'rgba(6, 7, 10, 0.78)');
+        ctx.fillStyle = scrim;
+        ctx.fillRect(0, 0, w, h);
+      }
+    }
 
     // Radial Lens Vignette
     const vignette = Number(grade.vignette) || 0;
     if (vignette > 0.01) {
-      const rad = ctx.createRadialGradient(w * 0.5, h * 0.48, Math.min(w, h) * 0.26, w * 0.5, h * 0.5, Math.max(w, h) * 0.76);
+      const rad = ctx.createRadialGradient(
+        w * 0.5,
+        h * 0.48,
+        Math.min(w, h) * 0.26,
+        w * 0.5,
+        h * 0.5,
+        Math.max(w, h) * 0.76
+      );
       rad.addColorStop(0, 'rgba(0,0,0,0)');
       rad.addColorStop(1, `rgba(4,4,6,${(vignette * 0.88).toFixed(3)})`);
       ctx.fillStyle = rad;
@@ -248,23 +380,36 @@ export class ReelRenderer {
 
     // Anamorphic Letterbox Bars
     const letterbox = Number(grade.letterbox) || 0;
-    if (letterbox > 0.005) {
-      const barH = Math.round(h * letterbox);
+    const barH = letterbox > 0.005 ? Math.round(h * letterbox) : 0;
+    if (barH > 0) {
       ctx.fillStyle = '#040406';
       ctx.fillRect(0, 0, w, barH);
       ctx.fillRect(0, h - barH, w, barH);
     }
 
     // Kinetic Typography & Captions
-    if (project.captions?.enabled !== false) {
-      this._drawTypography(ctx, scene, project.captions || {}, w, h, progress, localTime);
+    if (captionsEnabled) {
+      this._drawTypography(ctx, scene, project.captions || {}, w, h, progress, localTime, barH, layout);
     }
 
     ctx.restore();
     return state;
   }
 
-  _drawSceneBackdrop(ctx, scene, w, h, progress, timeSec) {
+  _resolveTypographyLayout(scene, captions) {
+    const pos = scene.overlayPosition;
+    if (!pos || pos === 'auto') {
+      const zone = captions.position || 'lower';
+      if (zone === 'top') return { vertical: 'top', align: 'left' };
+      if (zone === 'center') return { vertical: 'center', align: 'center' };
+      return { vertical: 'lower', align: 'left' };
+    }
+    if (pos === 'top-left') return { vertical: 'top', align: 'left' };
+    if (pos === 'center') return { vertical: 'center', align: 'center' };
+    return { vertical: 'lower', align: 'left' };
+  }
+
+  _drawSceneBackdrop(ctx, scene, w, h, progress, timeSec, localTime, isPlaying) {
     if (scene.mediaType === 'image' && scene.mediaUrl) {
       const img = this._getImage(scene.mediaUrl);
       if (img.complete && img.naturalWidth > 0) {
@@ -274,14 +419,35 @@ export class ReelRenderer {
     }
 
     if (scene.mediaType === 'video' && scene.mediaUrl) {
-      const vid = this._getVideo(scene.mediaUrl);
+      const vid = this._getVideo(this._videoKey(scene), scene.mediaUrl);
       if (vid.readyState >= 2 && vid.videoWidth > 0) {
-        const targetT = vid.duration ? timeSec % vid.duration : 0;
-        if (Math.abs(vid.currentTime - targetT) > 0.35 && vid.paused) {
-          try {
-            vid.currentTime = targetT;
-          } catch {
-            // ignore seek error
+        const targetT =
+          Number.isFinite(vid.duration) && vid.duration > 0 ? Math.max(0, localTime % vid.duration) : 0;
+        if (isPlaying) {
+          if (Math.abs(vid.currentTime - targetT) > 0.4 && !vid.seeking) {
+            try {
+              vid.currentTime = targetT;
+            } catch {
+              // ignore seek error
+            }
+          }
+          if (vid.paused) {
+            vid.play().catch(() => {});
+          }
+        } else {
+          if (!vid.paused) {
+            try {
+              vid.pause();
+            } catch {
+              // ignore
+            }
+          }
+          if (Math.abs(vid.currentTime - targetT) > 0.04 && !vid.seeking) {
+            try {
+              vid.currentTime = targetT;
+            } catch {
+              // ignore seek error
+            }
           }
         }
         this._drawCoverWithCamera(ctx, vid, vid.videoWidth, vid.videoHeight, w, h, scene.camera, progress);
@@ -351,7 +517,7 @@ export class ReelRenderer {
     }
   }
 
-  _drawTypography(ctx, scene, captions, w, h, progress, localTime) {
+  _drawTypography(ctx, scene, captions, w, h, progress, localTime, barH = 0, layout = null) {
     const headline = (scene.headline || '').trim();
     const subtitle = (scene.subtitle || '').trim();
     if (!headline && !subtitle) return;
@@ -360,8 +526,10 @@ export class ReelRenderer {
     const scale = Number(captions.scale) || 1.0;
     const padX = w * 0.085;
     const maxTextW = w - padX * 2;
-    const isCenter = scene.overlayPosition === 'center' || captions.position === 'center';
-    const isTop = scene.overlayPosition === 'top-left' || captions.position === 'top';
+    const resolved = layout || this._resolveTypographyLayout(scene, captions);
+    const isCenter = resolved.align === 'center';
+    const isTop = resolved.vertical === 'top';
+    const isMid = resolved.vertical === 'center';
 
     // Entrance fade & micro slide
     const enterT = Math.min(1, localTime / 0.38);
@@ -374,77 +542,126 @@ export class ReelRenderer {
     ctx.textBaseline = 'alphabetic';
 
     const anchorX = isCenter ? w / 2 : padX;
-    let baseY = isTop ? h * 0.16 : isCenter ? h * 0.5 : h * 0.77;
-    baseY += yOffset;
-
     const accent = scene.accentColor || '#e85d3f';
 
-    // Headline / Kicker
+    // Pre-measure headline lines
+    let headFont = '';
+    let headColor = accent;
+    let headLineH = 0;
+    let headLines = [];
     if (headline) {
-      const headSize = Math.round((w * 0.056) * scale);
+      const headSize = Math.round(w * 0.056 * scale);
       if (style === 'editorial') {
-        ctx.font = `600 ${Math.round(headSize * 0.62)}px "JetBrains Mono", monospace`;
-        ctx.fillStyle = accent;
-        ctx.fillText(headline.toUpperCase(), anchorX, baseY - headSize * 0.9);
+        const px = Math.round(headSize * 0.62);
+        headFont = `600 ${px}px "JetBrains Mono", monospace`;
+        headColor = accent;
+        headLineH = Math.round(px * 1.32);
       } else if (style === 'kinetic') {
-        ctx.font = `700 ${Math.round(headSize * 1.15)}px "Space Grotesk", sans-serif`;
-        ctx.fillStyle = '#fff9f0';
-        ctx.shadowColor = 'rgba(0,0,0,0.65)';
-        ctx.shadowBlur = 16;
-        ctx.fillText(headline.toUpperCase(), anchorX, baseY - headSize * 0.75);
-        ctx.shadowBlur = 0;
+        const px = Math.round(headSize * 1.1);
+        headFont = `700 ${px}px "Space Grotesk", sans-serif`;
+        headColor = '#fff9f0';
+        headLineH = Math.round(px * 1.15);
       } else if (style === 'cinema') {
-        ctx.font = `500 ${Math.round(headSize * 0.52)}px "JetBrains Mono", monospace`;
-        ctx.fillStyle = 'rgba(242,237,228,0.72)';
-        ctx.fillText(headline.toUpperCase(), anchorX, baseY - headSize * 0.85);
+        const px = Math.round(headSize * 0.52);
+        headFont = `500 ${px}px "JetBrains Mono", monospace`;
+        headColor = 'rgba(242,237,228,0.72)';
+        headLineH = Math.round(px * 1.32);
       } else {
-        ctx.font = `600 ${Math.round(headSize * 0.65)}px "Inter", sans-serif`;
-        ctx.fillStyle = accent;
-        ctx.fillText(headline.toUpperCase(), anchorX, baseY - headSize * 0.85);
+        const px = Math.round(headSize * 0.65);
+        headFont = `600 ${px}px "Inter", sans-serif`;
+        headColor = accent;
+        headLineH = Math.round(px * 1.3);
       }
+      ctx.font = headFont;
+      headLines = wrapLines(ctx, headline.toUpperCase(), maxTextW);
     }
 
-    // Subtitle / Main Caption with progressive word highlight
+    // Pre-measure subtitle lines
+    const subSize = Math.round(w * 0.052 * scale);
+    let subFont = '';
+    let subLineH = Math.round(subSize * 1.28);
+    let subLines = [];
+    let displaySub = '';
     if (subtitle) {
-      const subSize = Math.round((w * 0.052) * scale);
-      const lineHeight = Math.round(subSize * 1.28);
-
       if (style === 'editorial') {
-        ctx.font = `400 ${Math.round(subSize * 1.18)}px "Instrument Serif", Georgia, serif`;
+        subFont = `400 ${Math.round(subSize * 1.18)}px "Instrument Serif", Georgia, serif`;
+        subLineH = Math.round(subSize * 1.34);
       } else if (style === 'kinetic') {
-        ctx.font = `700 ${Math.round(subSize * 0.96)}px "Space Grotesk", sans-serif`;
+        subFont = `700 ${Math.round(subSize * 0.96)}px "Space Grotesk", sans-serif`;
+        subLineH = Math.round(subSize * 1.24);
       } else if (style === 'cinema') {
-        ctx.font = `400 ${Math.round(subSize * 0.82)}px "Inter", sans-serif`;
+        subFont = `400 ${Math.round(subSize * 0.82)}px "Inter", sans-serif`;
+        subLineH = Math.round(subSize * 1.34);
       } else {
-        ctx.font = `500 ${Math.round(subSize * 0.86)}px "Inter", sans-serif`;
+        subFont = `500 ${Math.round(subSize * 0.86)}px "Inter", sans-serif`;
+        subLineH = Math.round(subSize * 1.26);
       }
+      ctx.font = subFont;
+      displaySub = captions.uppercase ? subtitle.toUpperCase() : subtitle;
+      subLines = wrapLines(ctx, displaySub, maxTextW);
+    }
 
-      const displaySub = captions.uppercase ? subtitle.toUpperCase() : subtitle;
-      const lines = wrapLines(ctx, displaySub, maxTextW);
+    // Compute total block height and clamp inside safe canvas bounds (respecting letterbox)
+    const gapBetween = headLines.length && subLines.length ? Math.round(subSize * 0.45) : 0;
+    const headHeight = headLines.length * headLineH;
+    const subHeight = subLines.length * subLineH;
+    const totalBlockH = headHeight + gapBetween + subHeight;
 
-      // Cinema subtitle bar pill background
+    const safeTop = barH + Math.round(h * 0.07);
+    const safeBottom = h - barH - Math.round(h * 0.07);
+
+    let blockTop;
+    if (isTop) {
+      blockTop = Math.max(safeTop, Math.round(h * 0.12));
+    } else if (isMid) {
+      blockTop = Math.round((h - totalBlockH) / 2);
+    } else {
+      blockTop = Math.round(safeBottom - totalBlockH - h * 0.04);
+    }
+    blockTop = Math.max(safeTop, Math.min(safeBottom - totalBlockH, blockTop)) + yOffset;
+
+    // Draw Headline
+    if (headLines.length) {
+      ctx.font = headFont;
+      ctx.fillStyle = headColor;
+      if (style === 'kinetic') {
+        ctx.shadowColor = 'rgba(0,0,0,0.65)';
+        ctx.shadowBlur = 16;
+      }
+      headLines.forEach((line, idx) => {
+        const y = blockTop + (idx + 1) * headLineH - headLineH * 0.18;
+        ctx.fillText(line, anchorX, y);
+      });
+      ctx.shadowBlur = 0;
+    }
+
+    // Draw Subtitle
+    if (subLines.length) {
+      ctx.font = subFont;
+      const subStartY = blockTop + headHeight + gapBetween;
+
       if (style === 'cinema') {
-        lines.forEach((line, idx) => {
+        subLines.forEach((line, idx) => {
           const tw = ctx.measureText(line).width;
-          const ly = baseY + idx * lineHeight;
-          const bx = isCenter ? anchorX - tw / 2 - 12 : anchorX - 10;
+          const ly = subStartY + (idx + 1) * subLineH - subLineH * 0.22;
+          const padPillX = 12;
+          const bx = isCenter ? anchorX - tw / 2 - padPillX : anchorX - padPillX;
           ctx.fillStyle = 'rgba(8, 9, 12, 0.72)';
-          ctx.fillRect(bx, ly - subSize * 0.88, tw + 24, subSize * 1.18);
+          ctx.fillRect(bx, ly - subSize * 0.85, tw + padPillX * 2, subSize * 1.15);
           ctx.fillStyle = '#f8f5ef';
           ctx.fillText(line, anchorX, ly);
         });
       } else {
-        // Word-by-word kinetic emphasis synced to scene progress
-        const totalWords = displaySub.split(/\s+/).filter(Boolean).length;
-        const activeWordIdx = Math.floor(progress * totalWords);
+        const totalWords = Math.max(1, displaySub.split(/\s+/).filter(Boolean).length);
+        const activeWordIdx = Math.min(totalWords - 1, Math.floor(progress * totalWords));
         let globalWordIdx = 0;
 
         ctx.shadowColor = 'rgba(0,0,0,0.68)';
         ctx.shadowBlur = 14;
         ctx.shadowOffsetY = 2;
 
-        lines.forEach((line, lineIdx) => {
-          const ly = baseY + lineIdx * lineHeight;
+        subLines.forEach((line, lineIdx) => {
+          const ly = subStartY + (lineIdx + 1) * subLineH - subLineH * 0.2;
           if (style === 'kinetic') {
             const words = line.split(' ');
             const totalLineW = ctx.measureText(line).width;
@@ -452,7 +669,8 @@ export class ReelRenderer {
             ctx.textAlign = 'left';
             words.forEach((word) => {
               const isSpoken = globalWordIdx <= activeWordIdx;
-              ctx.fillStyle = globalWordIdx === activeWordIdx ? accent : isSpoken ? '#fffdf8' : 'rgba(255,250,242,0.52)';
+              ctx.fillStyle =
+                globalWordIdx === activeWordIdx ? accent : isSpoken ? '#fffdf8' : 'rgba(255,250,242,0.52)';
               ctx.fillText(word, cursorX, ly);
               cursorX += ctx.measureText(`${word} `).width;
               globalWordIdx += 1;
@@ -474,27 +692,45 @@ export class ReelRenderer {
       throw new Error('MediaRecorder is not supported in this browser.');
     }
 
-    const aspect = project.aspectRatio || '9:16';
+    const exportProject = structuredClone(project);
+    const aspect = exportProject.aspectRatio || '9:16';
     const expDim = EXPORT_DIMENSIONS[quality]?.[aspect] || EXPORT_DIMENSIONS['720']['9:16'];
     const offscreen = document.createElement('canvas');
     offscreen.width = expDim.width;
     offscreen.height = expDim.height;
 
-    const fps = Number(project.fps) || 30;
-    const totalDuration = project.scenes.reduce((sum, s) => sum + (Number(s.duration) || 3), 0);
-
-    const stream = offscreen.captureStream(fps);
-    if (audioEngine && project.audio?.track && project.audio.track !== 'none') {
-      const audioTrack = audioEngine.getAudioStreamTrack();
-      if (audioTrack) stream.addTrack(audioTrack);
+    const fps = Number(exportProject.fps) || 30;
+    const totalDuration = exportProject.scenes.reduce((sum, s) => sum + (Number(s.duration) || 3), 0);
+    if (totalDuration <= 0) {
+      throw new Error('Project has no scenes to export.');
     }
 
-    const mimeCandidates = [
-      'video/webm;codecs=vp9,opus',
-      'video/webm;codecs=vp8,opus',
-      'video/webm;codecs=vp9',
-      'video/webm'
-    ];
+    // Ensure images, videos, and custom audio are loaded before recording starts
+    await this.waitForProjectMedia(exportProject);
+    const wantsCustomAudio = exportProject.audio?.track === 'custom' && Boolean(exportProject.audio?.customUrl);
+    const wantsAudio = Boolean(
+      audioEngine &&
+        exportProject.audio?.track &&
+        exportProject.audio.track !== 'none' &&
+        (exportProject.audio.track !== 'custom' || wantsCustomAudio)
+    );
+    if (wantsCustomAudio && audioEngine) {
+      await audioEngine.preloadCustomAudio(exportProject.audio.customUrl);
+    }
+
+    const stream = offscreen.captureStream(fps);
+    let hasAudioTrack = false;
+    if (wantsAudio) {
+      const audioTrack = audioEngine.getAudioStreamTrack();
+      if (audioTrack) {
+        stream.addTrack(audioTrack);
+        hasAudioTrack = true;
+      }
+    }
+
+    const mimeCandidates = hasAudioTrack
+      ? ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9', 'video/webm']
+      : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
     const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || 'video/webm';
 
     const chunks = [];
@@ -507,6 +743,7 @@ export class ReelRenderer {
       if (ev.data && ev.data.size > 0) chunks.push(ev.data);
     };
 
+    let recorderFailed = false;
     const donePromise = new Promise((resolve, reject) => {
       recorder.onstop = () => {
         const blob = new Blob(chunks, { type: mimeType });
@@ -518,36 +755,71 @@ export class ReelRenderer {
           duration: Number(totalDuration.toFixed(1))
         });
       };
-      recorder.onerror = (ev) => reject(ev.error || new Error('Recording failed'));
+      recorder.onerror = (ev) => {
+        recorderFailed = true;
+        reject(ev.error || new Error('Recording failed'));
+      };
     });
 
-    recorder.start(250);
-    if (audioEngine && project.audio?.track && project.audio.track !== 'none') {
-      audioEngine.setVolume(project.audio.volume ?? 0.72);
-      audioEngine.start(project.audio.track, 0);
+    // Paint initial frame so stream has valid pixels at t=0
+    this.renderFrame(exportProject, 0, offscreen, { isPlaying: true });
+
+    try {
+      if (wantsAudio) {
+        audioEngine.setExportSilent(true);
+        audioEngine.setVolume(exportProject.audio.volume ?? 0.72);
+        audioEngine.start(exportProject.audio.track, 0, {
+          customUrl: exportProject.audio.customUrl || null
+        });
+      }
+
+      recorder.start(250);
+
+      const startWall = performance.now();
+      const frameIntervalMs = Math.max(10, Math.round(1000 / fps));
+
+      await new Promise((resolve, reject) => {
+        let timerId = null;
+        const step = () => {
+          if (recorderFailed) {
+            resolve();
+            return;
+          }
+          try {
+            const elapsed = (performance.now() - startWall) / 1000;
+            const clamped = Math.min(totalDuration, elapsed);
+            this.renderFrame(exportProject, clamped, offscreen, { isPlaying: true });
+            if (wantsAudio) {
+              audioEngine.applyPlaybackEnvelope(clamped, totalDuration, exportProject.audio?.fadeOut ?? 1.2);
+            }
+            onProgress(Math.min(1, clamped / Math.max(0.1, totalDuration)));
+            if (elapsed < totalDuration) {
+              timerId = setTimeout(step, frameIntervalMs);
+            } else {
+              resolve();
+            }
+          } catch (err) {
+            clearTimeout(timerId);
+            reject(err);
+          }
+        };
+        timerId = setTimeout(step, 0);
+      });
+    } finally {
+      this.pauseAllVideos();
+      if (audioEngine) {
+        audioEngine.stop();
+        audioEngine.setExportSilent(false);
+      }
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          // ignore if already stopped
+        }
+      }
     }
 
-    const startWall = performance.now();
-    await new Promise((resolve) => {
-      const step = (now) => {
-        const elapsed = (now - startWall) / 1000;
-        const clamped = Math.min(totalDuration, elapsed);
-        this.renderFrame(project, clamped, offscreen);
-        if (audioEngine) {
-          audioEngine.applyPlaybackEnvelope(clamped, totalDuration, project.audio?.fadeOut ?? 1.2);
-        }
-        onProgress(Math.min(1, clamped / Math.max(0.1, totalDuration)));
-        if (elapsed < totalDuration) {
-          requestAnimationFrame(step);
-        } else {
-          resolve();
-        }
-      };
-      requestAnimationFrame(step);
-    });
-
-    if (audioEngine) audioEngine.stop();
-    recorder.stop();
     return donePromise;
   }
 }

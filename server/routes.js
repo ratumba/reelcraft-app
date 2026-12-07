@@ -1,6 +1,6 @@
 import express from 'express';
 import multer from 'multer';
-import path from 'node:path';
+import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
 import { GRADE_PRESETS, REEL_TEMPLATES } from './store.js';
 import { generateStoryboardFromScript } from './storyboard.js';
@@ -12,10 +12,14 @@ const ALLOWED_MIME = new Set([
   'image/gif',
   'video/mp4',
   'video/webm',
+  'video/quicktime',
   'audio/mpeg',
   'audio/wav',
+  'audio/x-wav',
   'audio/ogg',
   'audio/mp4',
+  'audio/x-m4a',
+  'audio/aac',
   'audio/webm'
 ]);
 
@@ -26,21 +30,49 @@ const EXT_MAP = {
   'image/gif': '.gif',
   'video/mp4': '.mp4',
   'video/webm': '.webm',
+  'video/quicktime': '.mov',
   'audio/mpeg': '.mp3',
   'audio/wav': '.wav',
+  'audio/x-wav': '.wav',
   'audio/ogg': '.ogg',
   'audio/mp4': '.m4a',
+  'audio/x-m4a': '.m4a',
+  'audio/aac': '.aac',
   'audio/webm': '.weba'
 };
 
+function createRateLimiter({ windowMs = 60_000, max = 60 } = {}) {
+  const hits = new Map();
+  return (req, res, next) => {
+    const key = req.ip || 'global';
+    const now = Date.now();
+    const record = hits.get(key);
+    if (!record || now - record.start >= windowMs) {
+      hits.set(key, { count: 1, start: now });
+      if (hits.size > 1000) {
+        for (const [k, v] of hits) {
+          if (now - v.start >= windowMs) hits.delete(k);
+        }
+      }
+      return next();
+    }
+    record.count += 1;
+    if (record.count > max) {
+      return res.status(429).json({ error: 'Too many requests. Please slow down and try again.' });
+    }
+    return next();
+  };
+}
+
 export function createApiRouter(store) {
   const router = express.Router();
+  const uploadLimiter = createRateLimiter({ windowMs: 60_000, max: 30 });
 
   const upload = multer({
     storage: multer.diskStorage({
       destination: (_req, _file, cb) => cb(null, store.uploadsDir),
       filename: (_req, file, cb) => {
-        const ext = EXT_MAP[file.mimetype] || path.extname(file.originalname) || '.bin';
+        const ext = EXT_MAP[file.mimetype] || '.bin';
         const safeBase = file.originalname
           .replace(/\.[^/.]+$/, '')
           .replace(/[^a-zA-Z0-9_-]+/g, '-')
@@ -56,7 +88,9 @@ export function createApiRouter(store) {
       if (ALLOWED_MIME.has(file.mimetype)) {
         cb(null, true);
       } else {
-        cb(new Error(`Unsupported media type: ${file.mimetype}`));
+        const err = new Error(`Unsupported media type: ${file.mimetype}`);
+        err.status = 415;
+        cb(err);
       }
     }
   });
@@ -205,11 +239,18 @@ export function createApiRouter(store) {
     res.json({ assets: store.listAssets() });
   });
 
-  router.post('/assets', upload.single('file'), async (req, res, next) => {
+  router.post('/assets', uploadLimiter, upload.single('file'), async (req, res, next) => {
     try {
       if (!req.file) {
         return res.status(400).json({ error: 'No media file uploaded' });
       }
+      if (!store.canStoreUpload(req.file.size)) {
+        await fs.unlink(req.file.path).catch(() => {});
+        return res.status(413).json({
+          error: 'Studio upload storage quota exceeded. Delete unused uploads before adding more.'
+        });
+      }
+
       const mediaType = req.file.mimetype.startsWith('image/')
         ? 'image'
         : req.file.mimetype.startsWith('video/')
@@ -218,7 +259,7 @@ export function createApiRouter(store) {
 
       const asset = {
         id: `upl_${crypto.randomBytes(5).toString('hex')}`,
-        name: req.file.originalname.replace(/\.[^/.]+$/, '').slice(0, 60),
+        name: req.file.originalname.replace(/\.[^/.]+$/, '').slice(0, 60) || 'Untitled Media',
         filename: req.file.filename,
         category: 'Uploads',
         type: mediaType,
@@ -228,7 +269,12 @@ export function createApiRouter(store) {
         builtin: false,
         createdAt: new Date().toISOString()
       };
-      await store.registerUpload(asset);
+      try {
+        await store.registerUpload(asset);
+      } catch (persistErr) {
+        await fs.unlink(req.file.path).catch(() => {});
+        throw persistErr;
+      }
       res.status(201).json({ asset });
     } catch (err) {
       next(err);
@@ -245,6 +291,11 @@ export function createApiRouter(store) {
     } catch (err) {
       next(err);
     }
+  });
+
+  // Return 404 JSON for unknown /api/* routes instead of falling through to SPA HTML
+  router.use((_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found' });
   });
 
   return router;

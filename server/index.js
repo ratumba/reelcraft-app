@@ -10,13 +10,23 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 
-export async function createApp({ dataDir } = {}) {
+export async function createApp({ dataDir, maxUploadStorageBytes } = {}) {
   const resolvedDataDir = dataDir || process.env.DATA_DIR || path.join(ROOT_DIR, 'data');
-  const store = new StudioStore(resolvedDataDir);
+  const store = new StudioStore(resolvedDataDir, { maxUploadStorageBytes });
   await store.init();
 
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  // Baseline security headers
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
   app.use(compression());
   app.use(express.json({ limit: '4mb' }));
 
@@ -41,7 +51,10 @@ export async function createApp({ dataDir } = {}) {
     '/uploads',
     express.static(store.uploadsDir, {
       maxAge: '7d',
-      fallthrough: false
+      fallthrough: false,
+      setHeaders: (res) => {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+      }
     })
   );
 
@@ -59,9 +72,20 @@ export async function createApp({ dataDir } = {}) {
 
   // Centralized error handler
   app.use((err, _req, res, _next) => {
-    const status = err.status || (err.code === 'LIMIT_FILE_SIZE' ? 413 : 400);
+    let status = Number(err.status || err.statusCode) || 500;
+    if (err.code === 'LIMIT_FILE_SIZE' || err.type === 'entity.too.large') {
+      status = 413;
+    } else if (err.name === 'MulterError' || err.type === 'entity.parse.failed') {
+      status = 400;
+    }
+
+    if (status >= 500) {
+      console.error('Unhandled server error:', err);
+      return res.status(status).json({ error: 'Internal server error' });
+    }
+
     res.status(status).json({
-      error: err.message || 'Internal server error'
+      error: err.message || 'Request failed'
     });
   });
 

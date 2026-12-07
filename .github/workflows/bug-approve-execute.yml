@@ -1,0 +1,188 @@
+name: Execute Approved Bug Remediation
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: reelcraft-approve-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Validate Approval Comment
+    if: ${{ !github.event.issue.pull_request }}
+    runs-on: ubuntu-latest
+    outputs:
+      action: ${{ steps.parse.outputs.action }}
+      issue_number: ${{ steps.parse.outputs.issue_number }}
+      actor: ${{ steps.parse.outputs.actor }}
+    steps:
+      - name: Authorize and parse command
+        id: parse
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const comment = context.payload.comment;
+            const labels = (issue.labels || []).map((l) => l.name);
+            const isTargetIssue = labels.includes('bug-scan') && labels.includes('pending-approval');
+            const allowedRoles = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+            const isAuthorized = allowedRoles.has(comment.author_association);
+            const body = (comment.body || '').trim();
+
+            let action = 'ignore';
+            if (isTargetIssue && /^\/approve(?:\s|$)/i.test(body)) {
+              action = isAuthorized ? 'approve' : 'unauthorized';
+            } else if (isTargetIssue && /^\/reject(?:\s|$)/i.test(body)) {
+              action = isAuthorized ? 'reject' : 'unauthorized';
+            }
+
+            if (action === 'unauthorized') {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                body: `Only repository owners or collaborators can approve or reject bug scan execution.`
+              });
+              action = 'ignore';
+            }
+
+            core.setOutput('action', action);
+            core.setOutput('issue_number', String(issue.number));
+            core.setOutput('actor', comment.user.login);
+
+  reject:
+    name: Dismiss Report
+    needs: gate
+    if: needs.gate.outputs.action == 'reject'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mark rejected and close issue
+        uses: actions/github-script@v7
+        env:
+          ISSUE_NUMBER: ${{ needs.gate.outputs.issue_number }}
+          ACTOR: ${{ needs.gate.outputs.actor }}
+        with:
+          script: |
+            const issue_number = Number(process.env.ISSUE_NUMBER);
+            const actor = process.env.ACTOR;
+            const { owner, repo } = context.repo;
+            await github.rest.issues.removeLabel({ owner, repo, issue_number, name: 'pending-approval' }).catch(() => {});
+            await github.rest.issues.addLabels({ owner, repo, issue_number, labels: ['rejected'] });
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number,
+              body: `Execution dismissed by @${actor}. Closing this bug scan report.`
+            });
+            await github.rest.issues.update({ owner, repo, issue_number, state: 'closed', state_reason: 'not_planned' });
+
+  execute:
+    name: Run Approved Remediation & Open PR
+    needs: gate
+    if: needs.gate.outputs.action == 'approve'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Acknowledge approval on issue
+        uses: actions/github-script@v7
+        env:
+          ISSUE_NUMBER: ${{ needs.gate.outputs.issue_number }}
+          ACTOR: ${{ needs.gate.outputs.actor }}
+        with:
+          script: |
+            const issue_number = Number(process.env.ISSUE_NUMBER);
+            const actor = process.env.ACTOR;
+            const { owner, repo } = context.repo;
+            await github.rest.issues.removeLabel({ owner, repo, issue_number, name: 'pending-approval' }).catch(() => {});
+            await github.rest.issues.addLabels({ owner, repo, issue_number, labels: ['approved'] });
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number,
+              body: `Approval received from @${actor}. Running automated remediation checks & test verification now: ${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`
+            });
+
+      - name: Checkout default branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run automated remediation & verification
+        env:
+          HEALTHCHECK_URL: https://reelcraft-app.fly.dev/health
+        run: node scripts/bug-remediate.mjs
+
+      - name: Create PR if automated fixes produced changes
+        id: pr
+        env:
+          ISSUE_NUMBER: ${{ needs.gate.outputs.issue_number }}
+        run: |
+          BRANCH="fix/bug-scan-issue-${ISSUE_NUMBER}"
+          if [ -n "$(git status --porcelain -- ':!reports')" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git checkout -b "$BRANCH"
+            git add -A -- ':!reports'
+            git commit -m "fix: apply approved bug scan remediation for #${ISSUE_NUMBER}"
+            git push -u origin "$BRANCH" --force-with-lease
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            echo "branch=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open Pull Request and post execution summary to issue
+        uses: actions/github-script@v7
+        env:
+          HAS_CHANGES: ${{ steps.pr.outputs.has_changes }}
+          BRANCH: ${{ steps.pr.outputs.branch }}
+          ISSUE_NUMBER: ${{ needs.gate.outputs.issue_number }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const { owner, repo } = context.repo;
+            const issue_number = Number(process.env.ISSUE_NUMBER);
+            const summaryMd = fs.existsSync('reports/remediation-summary.md')
+              ? fs.readFileSync('reports/remediation-summary.md', 'utf8')
+              : 'Remediation completed.';
+
+            let prUrl = null;
+            if (process.env.HAS_CHANGES === 'true' && process.env.BRANCH) {
+              const pr = await github.rest.pulls.create({
+                owner,
+                repo,
+                title: `fix: approved bug scan remediation (#${issue_number})`,
+                head: process.env.BRANCH,
+                base: 'main',
+                body: `${summaryMd}\n\nCloses #${issue_number}`
+              });
+              prUrl = pr.data.html_url;
+            }
+
+            await github.rest.issues.addLabels({ owner, repo, issue_number, labels: ['executed'] });
+            const footer = prUrl
+              ? `\n\n### Pull Request Opened\nReview and merge here: ${prUrl}`
+              : `\n\nNo automatic patchable file diffs were generated (all tests/checks ran above). Any remaining items marked **Manual** require code review.`;
+
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number,
+              body: `${summaryMd}${footer}`
+            });

@@ -91,6 +91,7 @@ export function generateStoryboardFromScript({
       ? availableImages
       : BUILTIN_ASSETS.filter((a) => a.type === 'image').map((a) => a.url);
 
+  let imageCursor = 0;
   const scenes = beats.map((line, idx) => {
     const words = line.split(/\s+/).filter(Boolean).length;
     const baseSeconds = Math.max(2.4, Math.min(6.5, 1.8 + words * 0.24));
@@ -100,7 +101,7 @@ export function generateStoryboardFromScript({
     const subtitle = hasCustomPrefix ? line.slice(hasCustomPrefix[0].length).trim() : line;
 
     const useImage = !useMotionOnly && imagePool.length > 0 && idx % 4 !== 3;
-    const mediaUrl = useImage ? imagePool[idx % imagePool.length] : '';
+    const mediaUrl = useImage ? imagePool[imageCursor++ % imagePool.length] : '';
 
     return {
       id: makeSceneId(),

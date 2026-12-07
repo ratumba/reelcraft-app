@@ -1,0 +1,80 @@
+name: Scheduled Bug Scan (23:30 WIB / Every 2 Days)
+
+on:
+  schedule:
+    # 16:30 UTC = 23:30 WIB (UTC+7, no DST).
+    # Runs daily at 23:30 WIB and gates on exact 2-day WIB calendar-day cadence
+    # so month boundaries (31st -> 1st) never cause back-to-back scans.
+    - cron: '30 16 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Run scan immediately regardless of 2-day cadence'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reelcraft-bug-scan
+  cancel-in-progress: false
+
+jobs:
+  cadence-check:
+    name: Check 2-Day WIB Schedule
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+      wib_date: ${{ steps.check.outputs.wib_date }}
+    steps:
+      - name: Evaluate 2-day WIB cadence
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE_RUN: ${{ inputs.force || 'false' }}
+        run: |
+          node -e '
+            const wibMs = Date.now() + 7 * 3600 * 1000;
+            const wibDayNumber = Math.floor(wibMs / 86400000);
+            const wibDate = new Date(wibMs).toISOString().slice(0, 10);
+            const isManual = process.env.EVENT_NAME === "workflow_dispatch";
+            const force = process.env.FORCE_RUN === "true";
+            const shouldRun = (isManual && force) || (wibDayNumber % 2 === 0);
+            const fs = require("node:fs");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `should_run=${shouldRun}\nwib_date=${wibDate}\n`);
+            console.log(`WIB date: ${wibDate}, dayNumber: ${wibDayNumber}, should_run: ${shouldRun}`);
+          '
+
+  scan:
+    name: Scan ReelCraft for Bugs
+    needs: cadence-check
+    if: needs.cadence-check.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run automated bug & health scan
+        env:
+          HEALTHCHECK_URL: https://reelcraft-app.fly.dev/health
+        run: node scripts/bug-scan.mjs --no-fail --out-dir reports
+
+      - name: Upload bug scan report artifact for 07:00 WIB review
+        uses: actions/upload-artifact@v4
+        with:
+          name: bug-scan-report
+          path: |
+            reports/bug-scan-report.json
+            reports/bug-scan-report.md
+          retention-days: 7
+          if-no-files-found: error

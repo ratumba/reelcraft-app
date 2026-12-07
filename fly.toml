@@ -29,6 +29,10 @@ primary_region = 'iad'
     method = 'GET'
     path = '/health'
 
+[mounts]
+  source = 'reelcraft_data'
+  destination = '/app/data'
+
 [[vm]]
   memory = '512mb'
   cpu_kind = 'shared'

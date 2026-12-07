@@ -279,7 +279,7 @@
                 <label for="scDuration">Duration</label>
                 <span id="scDurationVal" class="mono-val">3.6s</span>
               </div>
-              <input id="scDuration" type="range" min="1" max="12" step="0.2" value="3.6" />
+              <input id="scDuration" type="range" min="1" max="20" step="0.1" value="3.6" />
             </div>
 
             <div class="field-grid">
@@ -310,6 +310,7 @@
               <div class="field">
                 <label for="scOverlayPos">Title Layout</label>
                 <select id="scOverlayPos" class="input">
+                  <option value="auto">Project Default</option>
                   <option value="bottom-left">Lower Editorial</option>
                   <option value="center">Center Title</option>
                   <option value="top-left">Upper Corner</option>
@@ -317,8 +318,8 @@
               </div>
 
               <div class="field">
-                <label for="scAccent">Accent Tone</label>
-                <div class="swatch-row" id="scAccentSwatches">
+                <span class="field-label">Accent Tone</span>
+                <div class="swatch-row" id="scAccentSwatches" role="group" aria-label="Accent Tone">
                   <button class="color-dot" data-color="#e85d3f" style="background:#e85d3f" type="button" aria-label="Vermilion"></button>
                   <button class="color-dot" data-color="#f59e0b" style="background:#f59e0b" type="button" aria-label="Amber"></button>
                   <button class="color-dot" data-color="#f2ede4" style="background:#f2ede4" type="button" aria-label="Warm Ivory"></button>
@@ -391,6 +392,11 @@
               <span>Render captions &amp; title cards</span>
             </label>
 
+            <label class="checkbox-row">
+              <input id="capUppercase" type="checkbox" />
+              <span>Uppercase captions</span>
+            </label>
+
             <div class="field-grid">
               <div class="field">
                 <label for="capStyle">Caption Style</label>
@@ -429,9 +435,11 @@
                 <option value="lofi-vinyl">Lo-Fi Keys (Warm Chill)</option>
                 <option value="cinema-drone">Cinema Drone (Analog Pad)</option>
                 <option value="upbeat-cut">Upbeat Cut (120 BPM Groove)</option>
+                <option id="audioTrackCustomOption" value="custom" hidden>Uploaded Audio</option>
                 <option value="none">Silent / No Score</option>
               </select>
             </div>
+            <div id="customAudioNote" class="custom-audio-note hidden"></div>
 
             <div class="field-range">
               <div class="range-head"><label for="audioVolume">Master Gain</label><span id="audioVolumeVal" class="mono-val">72%</span></div>

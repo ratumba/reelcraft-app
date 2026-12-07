@@ -1,7 +1,10 @@
 .git
+.github
 .gitignore
 node_modules
 data
+reports
+scripts
 test
 *.log
 .DS_Store

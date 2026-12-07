@@ -1,0 +1,141 @@
+name: Morning Bug Report for Approval (07:00 WIB)
+
+on:
+  schedule:
+    # 00:00 UTC = 07:00 WIB (UTC+7, no DST).
+    # Fires the morning after each 23:30 WIB scan (7.5 hours later) and
+    # skips automatically on non-scan mornings when no recent scan artifact exists.
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+    inputs:
+      force_latest:
+        description: 'Report from the latest scan run even if older than 14 hours'
+        type: boolean
+        default: true
+
+permissions:
+  actions: read
+  issues: write
+
+concurrency:
+  group: reelcraft-bug-report
+  cancel-in-progress: false
+
+jobs:
+  publish-report:
+    name: Publish 07:00 WIB Approval Issue
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch nightly scan artifact and create approval issue
+        uses: actions/github-script@v7
+        env:
+          FORCE_LATEST: ${{ github.event_name == 'workflow_dispatch' && (inputs.force_latest || 'true') || 'false' }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const { execFileSync } = require('node:child_process');
+            const { owner, repo } = context.repo;
+            const forceLatest = process.env.FORCE_LATEST === 'true';
+
+            // 1. Find recent completed run of bug-scan.yml
+            const runsRes = await github.rest.actions.listWorkflowRuns({
+              owner,
+              repo,
+              workflow_id: 'bug-scan.yml',
+              status: 'completed',
+              per_page: 10
+            });
+
+            const maxAgeMs = 14 * 60 * 60 * 1000;
+            const nowMs = Date.now();
+            const candidateRun = runsRes.data.workflow_runs.find((run) => {
+              if (run.conclusion !== 'success') return false;
+              const ageMs = nowMs - Date.parse(run.created_at);
+              return forceLatest || ageMs <= maxAgeMs;
+            });
+
+            if (!candidateRun) {
+              core.info('No nightly bug scan completed within the last 14 hours. Skipping morning report.');
+              return;
+            }
+
+            // 2. Check idempotency: skip if an issue for this scan run already exists
+            const marker = `<!-- reelcraft-scan-run:${candidateRun.id} -->`;
+            const existingIssues = await github.rest.issues.listForRepo({
+              owner,
+              repo,
+              labels: 'bug-scan',
+              state: 'all',
+              per_page: 20
+            });
+            if (existingIssues.data.some((iss) => (iss.body || '').includes(marker))) {
+              core.info(`Approval report already published for scan run ${candidateRun.id}. Skipping.`);
+              return;
+            }
+
+            // 3. Download bug-scan-report artifact
+            const artifactsRes = await github.rest.actions.listWorkflowRunArtifacts({
+              owner,
+              repo,
+              run_id: candidateRun.id
+            });
+            const reportArtifact = artifactsRes.data.artifacts.find(
+              (a) => a.name === 'bug-scan-report' && !a.expired
+            );
+            if (!reportArtifact) {
+              core.setFailed(`Scan run ${candidateRun.id} completed but had no bug-scan-report artifact.`);
+              return;
+            }
+
+            const zipRes = await github.rest.actions.downloadArtifact({
+              owner,
+              repo,
+              artifact_id: reportArtifact.id,
+              archive_format: 'zip'
+            });
+            fs.writeFileSync('/tmp/bug-scan-report.zip', Buffer.from(zipRes.data));
+            execFileSync('unzip', ['-o', '/tmp/bug-scan-report.zip', '-d', '/tmp/bug-scan-report']);
+
+            const reportJson = JSON.parse(fs.readFileSync('/tmp/bug-scan-report/bug-scan-report.json', 'utf8'));
+            const reportMd = fs.readFileSync('/tmp/bug-scan-report/bug-scan-report.md', 'utf8');
+
+            // 4. Ensure required labels exist
+            const requiredLabels = [
+              { name: 'bug-scan', color: 'e85d3f', description: 'Automated ReelCraft scheduled bug scan report' },
+              { name: 'pending-approval', color: 'f59e0b', description: 'Waiting for owner /approve comment' },
+              { name: 'approved', color: '22c55e', description: 'Approved for automated execution' },
+              { name: 'rejected', color: '6b7280', description: 'Dismissed without execution' },
+              { name: 'executed', color: '3b82f6', description: 'Remediation workflow completed' }
+            ];
+            for (const lbl of requiredLabels) {
+              try {
+                await github.rest.issues.createLabel({ owner, repo, ...lbl });
+              } catch (err) {
+                if (err.status !== 422) throw err;
+              }
+            }
+
+            // 5. Open the 07:00 WIB approval issue
+            const wibNow = new Date(Date.now() + 7 * 3600 * 1000);
+            const wibDateStr = `${wibNow.toISOString().slice(0, 10)} 07:00 WIB`;
+            const total = reportJson.summary?.total ?? 0;
+            const titleSuffix =
+              total === 0 ? 'All Clear (0 issues)' : `${total} issue(s) found — Approval Required`;
+
+            const issueBody = [
+              reportMd,
+              '',
+              `> Scan Run: ${candidateRun.html_url}`,
+              '',
+              marker
+            ].join('\n');
+
+            const created = await github.rest.issues.create({
+              owner,
+              repo,
+              title: `[Bug Scan Report] ${wibDateStr} — ${titleSuffix}`,
+              body: issueBody,
+              labels: ['bug-scan', 'pending-approval']
+            });
+
+            core.info(`Opened approval report issue #${created.data.number}: ${created.data.html_url}`);
